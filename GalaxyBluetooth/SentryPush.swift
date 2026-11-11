@@ -209,7 +209,7 @@ final class SentryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
             Task { @MainActor in completion(AppModel.shared.navigationServices.navigation.navigating ? [] : [.banner, .sound, .list]) }
             return
         }
-        if type == HomeLinkStore.notificationType { completion([.banner, .list]); return }
+        if type == HomeLinkStore.notificationType || type == NotificationSharing.testType { completion([.banner, .list]); return }
         Task { @MainActor in completion(SentryPush.shared.enabled ? [.banner, .sound, .list] : []) }
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
