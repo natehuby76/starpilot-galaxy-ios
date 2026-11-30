@@ -42,6 +42,8 @@ final class NotificationSharing: ObservableObject {
     private let relink: () async -> Void
     /// Whether iOS's notification alert was answered since the given time.
     private let authorized: (Date) -> Bool
+    /// Whether iOS reported Don't Allow since the given time.
+    private let declined: (Date) -> Bool
     private let defaults: UserDefaults
     private var task: Task<Void, Never>?
 
@@ -50,7 +52,8 @@ final class NotificationSharing: ObservableObject {
          bond: @escaping () async throws -> Void, device: @escaping () -> String?, defaults: UserDefaults = .standard,
          musicDone: @escaping () -> Bool = { false }, closeMusicWindow: @escaping () async -> Void = {},
          pause: @escaping () async -> Void = { try? await Task.sleep(nanoseconds: 2_000_000_000) },
-         relink: @escaping () async -> Void = {}, authorized: @escaping (Date) -> Bool = { _ in true }) {
+         relink: @escaping () async -> Void = {}, authorized: @escaping (Date) -> Bool = { _ in true }, declined: @escaping (Date) -> Bool = { _ in false }) {
+        self.declined = declined
         self.authorized = authorized
         self.transport = transport; self.supported = supported; self.bond = bond; self.device = device; self.defaults = defaults
         self.musicDone = musicDone; self.closeMusicWindow = closeMusicWindow; self.pause = pause; self.relink = relink
@@ -133,6 +136,8 @@ final class NotificationSharing: ObservableObject {
     }
 
     private func run() async {
+        // iOS asks Allow / Don't Allow while the link refreshes, so a Don't Allow can come before the bond finishes.
+        let started = Date()
         guard let first = transport(), first.connected else { phase = .message(Self.bluetoothMessage); return }
         guard supported() else { phase = .message(Self.updateMessage); return }
         var relinked = false
@@ -166,11 +171,13 @@ final class NotificationSharing: ObservableObject {
         if Task.isCancelled { return }
         // The bond alone isn't sharing: iOS then asks the person to allow notifications for comma. Wait for Allow.
         let bonded = Date()
+        if declined(started) { onEvent?("Phone notifications: Don't Allow tapped"); phase = .message(Self.declinedMessage); return }
         if !authorized(bonded) {
             phase = .allowing
             onEvent?("Phone notifications waiting for Allow on iOS's notification alert")
             var checks = 0
             while !authorized(bonded) {
+                if declined(started) { onEvent?("Phone notifications: Don't Allow tapped"); phase = .message(Self.declinedMessage); return }
                 guard checks < Self.allowChecks else {
                     onEvent?("Phone notifications not allowed in time")
                     phase = .message(Self.notAllowedMessage); return
@@ -228,6 +235,7 @@ final class NotificationSharing: ObservableObject {
     }
 
     nonisolated static let needsMusicMessage = "Your iPhone didn't pair with comma for notifications. Set up **Phone music** first and tap **Pair** when iOS asks: notifications use the same pairing."
+    nonisolated static let declinedMessage = "You tapped **Don't Allow**, so comma can't show your notifications. To turn them on, open **Settings → Bluetooth**, tap ⓘ next to comma and turn on **Share System Notifications**, then tap **Try again**."
     nonisolated static let notAllowedMessage = "Comma isn't allowed to receive notifications yet. Tap **Allow** when iOS asks. If you tapped **Don't Allow**, open **Settings → Bluetooth**, tap ⓘ next to comma and turn on **Share System Notifications**, then tap **Try again**."
     nonisolated static let relinkMessage = "Comma didn't reconnect in time. Tap **Try again**; setup picks up where it left off."
     nonisolated static let musicWindowMessage = "Comma is still finishing music pairing. Try again in a minute."

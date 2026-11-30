@@ -124,8 +124,11 @@ final class AppModel: ObservableObject {
             // it's answered, so returning to the app after the bond counts as the answer.
             authorized: { [weak self] since in
                 guard let self else { return false }
-                return self.bluetooth.notificationsAuthorized || self.lastReturnToApp > since
-            })
+                let reported = self.bluetooth.notificationsAuthorized, returned = self.lastReturnToApp > since
+                if reported || returned { self.connectionLog.record("Phone notifications Allow detected: iOS reported=\(reported); returned to app=\(returned)") }
+                return reported || returned
+            },
+            declined: { [weak self] since in (self?.bluetooth.notificationsDeclinedAt).map { $0 > since } ?? false })
         value.onEvent = { [weak self] in self?.connectionLog.record($0) }
         return value
     }()
@@ -618,15 +621,17 @@ final class AppModel: ObservableObject {
         // Restart a stalled attempt every 8 seconds, as the Reconnect button would, for up to 45 seconds.
         var attemptStarted = Date.distantPast
         for _ in 0..<90 {
-            if bluetooth.connected { connectionLog.record("Bluetooth link refreshed"); return }
+            if bluetooth.connected { bluetooth.requireNotificationsOnNextConnect = false; connectionLog.record("Bluetooth link refreshed"); return }
             if Date().timeIntervalSince(attemptStarted) >= 8 || (!bluetooth.connecting && !bluetooth.isScanning) {
                 if bluetooth.connecting || bluetooth.isScanning { bluetooth.disconnect(reason: "Restarting stalled Bluetooth reconnect") }
                 bluetooth.retrySavedPairing()
+                bluetooth.requireNotificationsOnNextConnect = true
                 bluetooth.reconnectSaved(pairingKey: pairingKey)
                 attemptStarted = Date()
             }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
+        bluetooth.requireNotificationsOnNextConnect = false
         connectionLog.record("Bluetooth link refresh did not reconnect in time")
     }
 

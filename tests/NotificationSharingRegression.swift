@@ -172,6 +172,16 @@ enum BridgeError: LocalizedError {
             allowed = true
             for _ in 0..<40 where waiting.phase != .done { try? await Task.sleep(nanoseconds: 50_000_000) }
             precondition(waiting.phase == .done && waiting.sharedWithThisComma)
+
+            // Don't Allow ends the wait at once with its own message.
+            var said = false
+            let refusing = NotificationSharing(transport: { BondComma() }, supported: { true }, bond: {}, device: { "comma-2" },
+                                               defaults: allowDefaults, authorized: { _ in false }, declined: { _ in said })
+            refusing.start()
+            await settle(refusing) { $0 == .allowing }
+            said = true
+            for _ in 0..<40 where refusing.phase == .allowing { try? await Task.sleep(nanoseconds: 50_000_000) }
+            precondition(refusing.phase == .message(NotificationSharing.declinedMessage) && !refusing.sharedWithThisComma)
         }
         print("Phone notifications: not Bluetooth, old comma, busy, declined, timeout, disconnect, success and cancel passed")
     }
