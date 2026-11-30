@@ -18,6 +18,10 @@ struct NotificationSharingProgress: View {
             VStack(spacing: 8) { ProgressView(); Text("Reconnecting to comma so it can see your notifications…").multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
             Text("If iOS asks to allow notifications for comma, tap **Allow**. This takes a few seconds.")
                 .font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        case .allowing:
+            Text("When iOS asks to allow notifications for comma, tap **Allow**.")
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            ProgressView()
         case .pairing:
             Text("When iOS asks, tap **Pair**, then allow **Share System Notifications** (or **Allow Notifications**).")
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -46,7 +50,6 @@ struct NotificationSharingSheet: View {
     let close: () -> Void
 
     var body: some View {
-        ScrollView {
         VStack(spacing: 18) {
             Image(systemName: "bell.badge").font(.system(size: 40))
             Text("Phone notifications").font(.title3.weight(.semibold))
@@ -71,11 +74,26 @@ struct NotificationSharingSheet: View {
                 NotificationSharingProgress(sharing: sharing, bluetoothConnected: bluetoothConnected, setUpMusic: setUpMusic)
             }
             Button(sharing.phase == .done ? "Done" : "Close") { close() }.buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 6)
-        }.padding(24).fixedSize(horizontal: false, vertical: true)
-        }.presentationDetents([.medium, .large])
+        }.padding(24).fittedSheet()
             .onAppear {
                 // Opening the sheet is the request: start right away instead of asking for another tap.
                 if sharing.phase == .idle && !sharing.sharedWithThisComma && bluetoothConnected { sharing.start() }
             }
     }
+}
+
+/// Sizes a setup sheet to its content, without scrolling, so nothing is cut off and steps that add text grow the sheet.
+private struct FittedSheet: ViewModifier {
+    @State private var height: CGFloat = 400
+    func body(content: Content) -> some View {
+        content
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .presentationDetents([.height(height)])
+    }
+}
+
+extension View {
+    func fittedSheet() -> some View { modifier(FittedSheet()) }
 }

@@ -80,6 +80,8 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
     private var central: CBCentralManager!
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var peripheral: CBPeripheral?
+    /// True once the person taps Allow on iOS's alert to share notifications with this comma.
+    var notificationsAuthorized: Bool { peripheral?.ancsAuthorized ?? false }
     private var rx: CBCharacteristic?
     private var tx: CBCharacteristic?
     private var notify: CBCharacteristic?

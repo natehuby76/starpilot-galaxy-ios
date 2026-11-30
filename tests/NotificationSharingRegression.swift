@@ -160,6 +160,19 @@ enum BridgeError: LocalizedError {
         await settle(stalled) { $0 == .message(NotificationSharing.musicWindowMessage) }
         precondition(stuckCloses == 0 && stuck.posts == NotificationSharing.musicWindowWaits + 1, "Gives up with a plain message")
 
+        // Paired, but iOS's "Allow … to Receive Your iPhone Notifications?" alert hasn't been answered: not done until Allow.
+        do {
+            var allowed = false
+            let allowDefaults = UserDefaults(suiteName: "notification-allow-\(UUID().uuidString)")!
+            let waiting = NotificationSharing(transport: { BondComma() }, supported: { true }, bond: {},
+                                              device: { "comma-1" }, defaults: allowDefaults, authorized: { _ in allowed })
+            waiting.start()
+            await settle(waiting) { $0 == .allowing }
+            precondition(!waiting.sharedWithThisComma && waiting.active)
+            allowed = true
+            for _ in 0..<40 where waiting.phase != .done { try? await Task.sleep(nanoseconds: 50_000_000) }
+            precondition(waiting.phase == .done && waiting.sharedWithThisComma)
+        }
         print("Phone notifications: not Bluetooth, old comma, busy, declined, timeout, disconnect, success and cancel passed")
     }
 }

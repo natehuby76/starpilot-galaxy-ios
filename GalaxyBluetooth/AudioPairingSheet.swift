@@ -10,17 +10,16 @@ struct AudioPairingSheet: View {
     var body: some View {
         VStack(spacing: 18) {
             Image(systemName: "music.note").accessibilityHidden(true).font(.system(size: 40))
-            Text("Bluetooth music").font(.title3.weight(.semibold))
+            Text("Music & notifications").font(.title3.weight(.semibold))
             switch pairing.phase {
             case .idle, .opening:
                 VStack(spacing: 8) { ProgressView(); Text("Asking comma to open pairing…").multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
             case .waiting(let name):
-                Text("On your iPhone, open **Settings → Bluetooth** and select **\(name)** to pair music.")
+                Text("On your iPhone, open **Settings → Bluetooth** and select **\(name)** to pair music and notifications.")
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 ProgressView()
                 Text("Already says Connected? In Control Center, check whether comma is available as an audio output.")
                     .font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                Text("Pairing music also lets comma show your iPhone notifications.").font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             case .confirm(let code, _, _):
                 Text("Check that comma and this iPhone both show").multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 Text(code).font(.system(size: 34, weight: .semibold, design: .monospaced))
@@ -38,7 +37,7 @@ struct AudioPairingSheet: View {
                 Text(LocalizedStringKey(text)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
             Button((pairing.phase == .done || pairing.phase == .connected) ? "Done" : "Close") { close() }.buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 6)
-        }.padding(24).presentationDetents([.medium, .large])
+        }.padding(24).fittedSheet()
             .onChange(of: pairing.phase) { _, phase in
                 guard phase == .done || phase == .connected else { return }
                 continueToNotifications()
