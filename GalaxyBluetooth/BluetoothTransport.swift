@@ -81,7 +81,13 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var peripheral: CBPeripheral?
     /// True once the person taps Allow on iOS's alert to share notifications with this comma.
-    var notificationsAuthorized: Bool { peripheral?.ancsAuthorized ?? false }
+    var notificationsAuthorized: Bool { ancsAuthorizationReported || (peripheral?.ancsAuthorized ?? false) }
+    private var ancsAuthorizationReported = false
+    /// When iOS last reported notification sharing turned off for this comma (Don't Allow).
+    private(set) var notificationsDeclinedAt: Date?
+    /// Notification setup's one link refresh connects with Apple's ANCS option so iOS reports the Allow answer;
+    /// ordinary reconnects never set this.
+    var requireNotificationsOnNextConnect = false
     private var rx: CBCharacteristic?
     private var tx: CBCharacteristic?
     private var notify: CBCharacteristic?
@@ -242,7 +248,13 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
         connectionAttempt += 1
         connectionStarted = ProcessInfo.processInfo.systemUptime
         beginConnectionPhase("link")
-        central.connect(found, options: nil)
+        if requireNotificationsOnNextConnect {
+            requireNotificationsOnNextConnect = false
+            onEvent?("Bluetooth connecting with the notification-sharing option; authorized=\(found.ancsAuthorized)")
+            central.connect(found, options: [CBConnectPeripheralOptionRequiresANCS: true])
+        } else {
+            central.connect(found, options: nil)
+        }
     }
 
     func disconnect(reason: String = "Bluetooth connection closed") {
@@ -574,9 +586,17 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard peripheral == self.peripheral else { return }
         beginConnectionPhase("services")
-        onEvent?("Bluetooth link established; discovering Galaxy service")
+        onEvent?("Bluetooth link established; discovering Galaxy service; notifications authorized=\(peripheral.ancsAuthorized)")
         peripheral.readRSSI()
         peripheral.discoverServices([CBUUID(string: Wire.service)])
+    }
+
+    func centralManager(_ central: CBCentralManager, didUpdateANCSAuthorizationFor peripheral: CBPeripheral) {
+        onEvent?("Bluetooth notification sharing authorization changed: authorized=\(peripheral.ancsAuthorized)")
+        if peripheral == self.peripheral {
+            ancsAuthorizationReported = peripheral.ancsAuthorized
+            notificationsDeclinedAt = peripheral.ancsAuthorized ? nil : Date()
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
