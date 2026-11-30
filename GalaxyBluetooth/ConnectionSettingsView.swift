@@ -57,7 +57,8 @@ struct ConnectionSettingsView: View {
     @State private var showHotspotJoin = false
     @State private var showLocalQR = false
     @State private var localQRError = ""
-    @State private var showNotifications = false
+    @State private var highlightBluetoothSetup = false
+    @State private var bluetoothFirstFor: String?
 
     private var accent: Color { colorScheme == .dark ? Color(red: 0.68, green: 0.48, blue: 0.96) : Color(red: 0.45, green: 0.26, blue: 0.73) }
     private var background: Color { colorScheme == .dark ? Color(red: 0.035, green: 0.035, blue: 0.078) : Color(red: 0.93, green: 0.90, blue: 0.98) }
@@ -65,6 +66,12 @@ struct ConnectionSettingsView: View {
     private var muted: Color { colorScheme == .dark ? Color(red: 0.70, green: 0.65, blue: 0.77) : Color(red: 0.36, green: 0.29, blue: 0.46) }
     private var connected: Bool { model.transport.connected }
     private var pairing: Bool { model.pairingInProgress }
+    private var musicSummary: String {
+        !bluetooth.connected && !audio.pairedWithThisComma && audio.phase == .idle ? "Set up Bluetooth first" : audio.summary
+    }
+    private var notificationSummary: String {
+        !bluetooth.connected && !notifications.sharedWithThisComma && notifications.phase == .idle ? "Set up Bluetooth first" : notifications.summary(bluetoothConnected: bluetooth.connected)
+    }
     private var needsPairing: Bool {
         model.bluetoothSetupRequired
             || (model.mode != .lan && bluetooth.pairingRecoveryNeeded)
@@ -112,9 +119,15 @@ struct ConnectionSettingsView: View {
     }
 
     private func settingsContent(wide: Bool) -> some View {
+        ScrollViewReader { proxy in
         ScrollView {
             settingsPage(wide: wide)
-        }.simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in model.autoOpenGalaxyPending = false })
+        }.onChange(of: highlightBluetoothSetup) { _, highlight in
+            guard highlight else { return }
+            withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo("bluetooth-setup", anchor: .top) }
+        }
+        }.onChange(of: bluetooth.connected) { _, connected in if connected { highlightBluetoothSetup = false } }
+        .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in model.autoOpenGalaxyPending = false })
         .scrollBounceBehavior(.basedOnSize).background {
             LinearGradient(stops: [
                 .init(color: Color(uiColor: StarPilotTheme.toolbarColor(dark: colorScheme == .dark)), location: 0),
@@ -172,13 +185,27 @@ struct ConnectionSettingsView: View {
             }
             .sheet(isPresented: $showTunnel) { TunnelSetupView(model: model) }
             .sheet(isPresented: $showLocalQR) { localQRScanner }
-            .sheet(isPresented: $showNotifications, onDismiss: { notifications.dismiss() }) {
+            .sheet(isPresented: $model.showNotificationSetup, onDismiss: { notifications.dismiss() }) {
                 NotificationSharingSheet(sharing: notifications, bluetoothConnected: bluetooth.connected, setUpMusic: {
-                    showNotifications = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { model.startAudioPairing() }
-                }) { showNotifications = false }
+                    model.showNotificationSetup = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        // Turning Phone music on starts pairing by itself; startAudioPairing does nothing while it is off.
+                        setUpPhoneMusic()
+                    }
+                }) { model.showNotificationSetup = false }
             }
             .tint(accent)
+            .alert("Pair comma over Bluetooth first", isPresented: Binding(get: { bluetoothFirstFor != nil }, set: { if !$0 { bluetoothFirstFor = nil } }), presenting: bluetoothFirstFor) { setup in
+                Button("Set up Bluetooth") {
+                    if setup == "music" { model.requestAudioPairing() } else { model.requestNotificationSetup() }
+                    goToBluetoothSetup()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { setup in
+                Text(setup == "music"
+                     ? "Phone music is set up over the app’s Bluetooth connection to comma. Pair Bluetooth first, and music pairing will open as soon as it connects."
+                     : "Phone notifications are set up over the app’s Bluetooth connection to comma. Pair Bluetooth first, and notification setup will open as soon as it connects.")
+            }
             .alert("Join comma’s hotspot", isPresented: $showHotspotJoin) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -217,7 +244,7 @@ struct ConnectionSettingsView: View {
             // exhaust the main thread stack when resolving all panels as one type.
             layout {
                 VStack(alignment: .leading, spacing: 12) {
-                    AnyView(connectionPanel())
+                    AnyView(connectionPanel()).id("bluetooth-setup")
                     if !model.legacyMessage.isEmpty { message(model.legacyMessage) }
                     if !server.error.isEmpty { message(server.error) }
                 }.frame(maxWidth: .infinity)
@@ -358,6 +385,7 @@ struct ConnectionSettingsView: View {
                 }
             }
             Button {
+                highlightBluetoothSetup = false
                 if connected && model.opened { select(.galaxy) }
                 else if model.pairingResetNeeded { confirmPairingReset = true }
                 else if needsTunnelLogin { showTunnel = true }
@@ -384,7 +412,18 @@ struct ConnectionSettingsView: View {
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .background(LinearGradient(colors: [Color(red: 0.73, green: 0.55, blue: 1), accent], startPoint: .leading, endPoint: .trailing), in: Capsule())
                     .foregroundStyle(Color(red: 0.12, green: 0.06, blue: 0.19))
-            }.buttonStyle(CompanionPressStyle()).disabled(pairing || model.selectingDiscoveredComma || (connecting && !needsRecoveryAction) || (connected && !model.opened))
+            }.buttonStyle(CompanionPressStyle())
+                .overlay {
+                    if highlightBluetoothSetup && !connected {
+                        // Neon purple (#B026FF) with a layered glow so the button can't be missed.
+                        let neon = Color(red: 176 / 255, green: 38 / 255, blue: 1)
+                        Capsule().stroke(neon, lineWidth: 3.5).padding(-5)
+                            .shadow(color: neon, radius: 4)
+                            .shadow(color: neon.opacity(0.8), radius: 12)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .disabled(pairing || model.selectingDiscoveredComma || (connecting && !needsRecoveryAction) || (connected && !model.opened))
             if !pairing {
                 if model.pairingKey.isEmpty && !model.hasLANPairingSetup {
                     Text("Allow Local Network and Bluetooth when iPhone asks. We’ll find comma on your Wi-Fi or hotspot first.").font(.caption2).foregroundStyle(muted)
@@ -655,18 +694,15 @@ struct ConnectionSettingsView: View {
                     }
                 }
                 separator
-                toggleRow("music.note", title: "Phone music", subtitle: "Pair this iPhone for Bluetooth audio", isOn: $model.phoneMusicEnabled)
-                if model.phoneMusicEnabled {
-                    separator
-                    row("hifispeaker", title: "Music pairing", subtitle: pairing ? "Waiting for app pairing" : audio.summary) {
-                        setupControl(done: audio.pairedWithThisComma || audio.finished, label: "Phone music") { model.startAudioPairing() }
-                            .disabled(!connected || pairing)
-                    }
+                row("music.note", title: "Phone music", subtitle: pairing ? "Waiting for app pairing" : musicSummary) {
+                    setupControl(done: audio.pairedWithThisComma || audio.finished, label: "Phone music") { setUpPhoneMusic() }
+                        .disabled(pairing)
                 }
                 separator
-                row("bell.badge", title: "Phone notifications", subtitle: pairing ? "Waiting for app pairing" : notifications.summary(bluetoothConnected: bluetooth.connected)) {
-                    setupControl(done: notifications.sharedWithThisComma || notifications.phase == .done, label: "Phone notifications") { showNotifications = true }
-                        .disabled(pairing)
+                row("bell.badge", title: "Phone notifications", subtitle: pairing ? "Waiting for app pairing" : notificationSummary) {
+                    setupControl(done: notifications.sharedWithThisComma || notifications.phase == .done, label: "Phone notifications") {
+                        if bluetooth.connected { model.requestNotificationSetup() } else { bluetoothFirstFor = "notifications" }
+                    }.disabled(pairing)
                 }
                 separator
                 toggleRow("location", title: "Share phone location", subtitle: location.status.isEmpty ? "Optional" : location.status,
@@ -827,6 +863,19 @@ struct ConnectionSettingsView: View {
             if let url = model.legacyURL { Text(url.absoluteString).font(.caption).textSelection(.enabled) }
             Button("Disconnect") { model.disconnect() }.disabled(pairing)
         }.font(.footnote).buttonStyle(.bordered).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Music pairing opens now, or once the app's Bluetooth link is set up.
+    private func setUpPhoneMusic() {
+        guard bluetooth.connected else { bluetoothFirstFor = "music"; return }
+        model.requestAudioPairing()
+    }
+
+    /// Music and notifications ride on the app's Bluetooth link: switch to Bluetooth and point at its setup button.
+    private func goToBluetoothSetup() {
+        if model.mode != .bluetooth { model.mode = .bluetooth }
+        highlightBluetoothSetup = false
+        DispatchQueue.main.async { highlightBluetoothSetup = true }
     }
 
     private var separator: some View { Rectangle().fill(accent.opacity(0.12)).frame(height: 1).padding(.leading, 42) }

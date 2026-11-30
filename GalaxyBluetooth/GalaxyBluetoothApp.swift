@@ -85,18 +85,23 @@ final class AppModel: ObservableObject {
     private var lastRoute = "Reconnecting…"
     @Published var showDiagnostics = false
     @Published var showAudioPairing = false
-    @Published var phoneMusicEnabled = UserDefaults.standard.bool(forKey: "galaxy.phoneMusic.enabled") {
-        didSet {
-            guard oldValue != phoneMusicEnabled else { return }
-            UserDefaults.standard.set(phoneMusicEnabled, forKey: "galaxy.phoneMusic.enabled")
-            if phoneMusicEnabled {
-                if transport.connected && !pairingInProgress { startAudioPairing() }
-            } else {
-                offerAudioPairing = false
-                audioWindowOpen = false
-                showAudioPairing = false
-                audioPairing.dismiss()
-            }
+    enum PhoneSetupRequest { case music, notifications }
+    /// Music and notification setup only open when Set up is tapped. Tapped before the app's Bluetooth link is
+    /// ready, the request waits here and opens once, right after Bluetooth pairs or reconnects.
+    var phoneSetupRequest: PhoneSetupRequest?
+    @Published var showNotificationSetup = false
+    func requestAudioPairing() { requestPhoneSetup(.music) }
+    /// Notifications use the music pairing, so an iPhone without it pairs music first and carries on to notifications.
+    func requestNotificationSetup() { requestPhoneSetup(audioPairing.pairedWithThisComma ? .notifications : .music) }
+    private func requestPhoneSetup(_ setup: PhoneSetupRequest) {
+        if bluetooth.connected && transport.connected && !pairingInProgress { phoneSetupRequest = nil; beginPhoneSetup(setup) }
+        else { phoneSetupRequest = setup }
+    }
+    func beginPhoneSetup(_ setup: PhoneSetupRequest) {
+        autoOpenGalaxyPending = false // stay on Settings while setup runs
+        switch setup {
+        case .music: startAudioPairing()
+        case .notifications: showNotificationSetup = true
         }
     }
     private var offerAudioPairing = false
@@ -114,7 +119,13 @@ final class AppModel: ObservableObject {
             device: { UserDefaults.standard.string(forKey: "galaxy.bluetooth.device") },
             musicDone: { [weak self] in !(self?.audioPairing.inProgress ?? false) },
             closeMusicWindow: { [weak self] in await self?.audioPairing.closeWindow() },
-            relink: { [weak self] in await self?.refreshBluetoothLink() })
+            relink: { [weak self] in await self?.refreshBluetoothLink() },
+            // iOS doesn't reliably update ancsAuthorized for this app, but its alert makes the app inactive until
+            // it's answered, so returning to the app after the bond counts as the answer.
+            authorized: { [weak self] since in
+                guard let self else { return false }
+                return self.bluetooth.notificationsAuthorized || self.lastReturnToApp > since
+            })
         value.onEvent = { [weak self] in self?.connectionLog.record($0) }
         return value
     }()
@@ -179,9 +190,10 @@ final class AppModel: ObservableObject {
     private var navigationActive = false
     func setNavigationActive(_ active: Bool) { navigationActive = active; updateMonitoring() }
     private var phoneActive = false
+    private var lastReturnToApp = Date.distantPast
     private var carPlayActive = false
     private var monitorTask: Task<Void, Never>?
-    func setPhoneActive(_ active: Bool) { connectionLog.record("Lifecycle: phone active=\(active); tab=\(tab.rawValue); navigation=\(navigationActive)"); if !active { connectionLog.persist(reason: "left foreground") }; phoneActive = active; if !active { automaticLAN?.cancel(); firstConnection?.cancel(); firstConnection = nil }; diagnostics.phoneActive = active; discovery.setActive(active); updateMonitoring() }
+    func setPhoneActive(_ active: Bool) { if active && !phoneActive { lastReturnToApp = Date() }; connectionLog.record("Lifecycle: phone active=\(active); tab=\(tab.rawValue); navigation=\(navigationActive)"); if !active { connectionLog.persist(reason: "left foreground") }; phoneActive = active; if !active { automaticLAN?.cancel(); firstConnection?.cancel(); firstConnection = nil }; diagnostics.phoneActive = active; discovery.setActive(active); updateMonitoring() }
     func supportReport() -> String {
         ConnectionEventLog.redact([connectionLog.report(model: self),
                                    galaxyPage.report(server: server, connection: transport.label),
@@ -458,6 +470,7 @@ final class AppModel: ObservableObject {
     }
     /// Forgetting or re-pairing Bluetooth starts music and notification setup over, so their checkmarks clear too.
     func resetPhoneSetup() {
+        phoneSetupRequest = nil
         UserDefaults.standard.removeObject(forKey: AudioPairing.hintKey)
         UserDefaults.standard.removeObject(forKey: NotificationSharing.hintKey)
         notificationSharing.cancel()
@@ -483,8 +496,10 @@ final class AppModel: ObservableObject {
         pairingKey = outcome.result.key
         if mode == .lan { mode = .automatic }
         connectionMessage = String(localized: "Paired. Connecting to comma…")
-        offerAudioPairing = phoneMusicEnabled
-        audioWindowOpen = phoneMusicEnabled
+        // Music asked for before Bluetooth was set up reuses comma's pairing window; notifications open once connected.
+        offerAudioPairing = phoneSetupRequest == .music
+        audioWindowOpen = offerAudioPairing
+        if offerAudioPairing { phoneSetupRequest = nil; autoOpenGalaxyPending = false }
         lastReconnect = Date()
         bluetooth.reconnectSaved(pairingKey: pairingKey)
         if !bluetooth.connecting { bluetooth.scan() }
@@ -616,7 +631,7 @@ final class AppModel: ObservableObject {
     }
 
     func startAudioPairing() {
-        guard phoneMusicEnabled, transport.connected else { return }
+        guard transport.connected else { return }
         audioPairing.onEvent = { [weak self] event in self?.connectionLog.record(event) }
         connectionLog.record("Music setup using " + transport.label)
         showAudioPairing = true
@@ -1029,6 +1044,7 @@ final class AppModel: ObservableObject {
                 if transport.label != lastRoute { logConnection("Connection availability changed") }
                 if transport.connected {
                     if offerAudioPairing { offerAudioPairing = false; startAudioPairing() }
+                    else if let setup = phoneSetupRequest, bluetooth.connected { phoneSetupRequest = nil; beginPhoneSetup(setup) }
                     if !showAudioPairing {
                         openIfReady()
                         Task { await SentryPush.shared.synchronize() }
