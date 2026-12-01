@@ -708,21 +708,25 @@ struct ConnectionSettingsView: View {
                 toggleRow("location", title: "Share phone location", subtitle: location.status.isEmpty ? "Optional" : location.status,
                           isOn: Binding(get: { location.sharing }, set: { location.setSharing($0) }))
                 separator
+                toggleRow("location.slash", title: "Hide location indicator",
+                          subtitle: "Hides the blue status-bar pill while sharing location in the background. Needs Always location access.",
+                          isOn: Binding(get: { hideLocationIndicator }, set: { hideLocationIndicator = $0; location.setHideBackgroundIndicator($0) }))
+                separator
                 toggleRow("bell", title: "Sentry phone alerts", subtitle: sentry.status,
                           isOn: Binding(get: { sentry.enabled }, set: { enabled in
                               Task { await sentry.setEnabled(enabled) }
                           }))
-                separator
                 if sentry.enabled {
+                    separator
                     row("camera", title: "Sentry preview camera", subtitle: "Photo shown in notifications when Galaxy Tunnel is available") {
                         Picker("Sentry preview camera", selection: $sentryPreviewCamera) {
                             Text("Road").tag(ShareGroup.SentryPreviewCamera.wide)
                             Text("Cabin").tag(ShareGroup.SentryPreviewCamera.cabin)
                         }.pickerStyle(.menu).labelsHidden()
                     }
-                    separator
                 }
                 if sentry.enabled && sentry.registered {
+                    separator
                     row("bell", title: "Test Sentry alerts", subtitle: sentry.status) {
                         Button(sentry.testingPhoto ? "Testing…" : "Test") {
                             Task {
@@ -734,11 +738,7 @@ struct ConnectionSettingsView: View {
                             .font(.caption).frame(minHeight: 44)
                             .accessibilityLabel("Send a Sentry photo test to this iPhone")
                     }
-                    Divider()
                 }
-                Toggle("Hide background location indicator", isOn: Binding(get: { hideLocationIndicator }, set: { hideLocationIndicator = $0; location.setHideBackgroundIndicator($0) }))
-                Text("Requires Always location access. iOS may still show the indicator with While Using access.")
-                    .font(.caption2).foregroundStyle(muted)
             }
             separator
             preferenceSection("Appearance & language", expanded: $galaxyExpanded) {

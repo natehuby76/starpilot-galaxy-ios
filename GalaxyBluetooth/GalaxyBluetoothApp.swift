@@ -615,6 +615,8 @@ final class AppModel: ObservableObject {
     /// Drop and reopen the Bluetooth LE link so iOS and comma use the pairing made in iPhone Settings.
     func refreshBluetoothLink() async {
         guard !pairingKey.isEmpty, bluetooth.connected else { return }
+        // Set before dropping the link: the monitor's own reconnect can win the race, and it must use the option too.
+        bluetooth.requireNotificationsOnNextConnect = true
         bluetooth.disconnect(reason: "Refreshing Bluetooth link for phone notifications")
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         // iOS may be showing its Allow Notifications alert and re-pairing the link meanwhile, so an attempt can stall.

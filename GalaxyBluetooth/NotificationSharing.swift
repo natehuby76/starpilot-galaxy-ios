@@ -158,15 +158,30 @@ final class NotificationSharing: ObservableObject {
             phase = .requesting
         }
         phase = .pairing
-        do {
-            try await bond()
-        } catch is CancellationError {
-            return
-        } catch {
-            if Task.isCancelled { return }
-            onEvent?("Phone notifications pairing failed: \(error)")
-            phase = .message(Self.message(for: error))
-            return
+        var retried = false
+        while true {
+            do {
+                try await bond()
+                break
+            } catch is CancellationError {
+                return
+            } catch NotificationBondError.declined where relinked && !retried {
+                // Right after a refresh the link can come up before iOS has secured it with the music pairing, and the
+                // read is refused. Refresh once more and retry before reporting it.
+                if Task.isCancelled { return }
+                retried = true
+                onEvent?("Phone notifications: secure read refused right after the link refresh; refreshing once more")
+                phase = .relinking
+                await relink()
+                if Task.isCancelled { return }
+                phase = .pairing
+                continue
+            } catch {
+                if Task.isCancelled { return }
+                onEvent?("Phone notifications pairing failed: \(error)")
+                phase = .message(Self.message(for: error))
+                return
+            }
         }
         if Task.isCancelled { return }
         // The bond alone isn't sharing: iOS then asks the person to allow notifications for comma. Wait for Allow.
@@ -235,7 +250,7 @@ final class NotificationSharing: ObservableObject {
     }
 
     nonisolated static let needsMusicMessage = "Your iPhone didn't pair with comma for notifications. Set up **Phone music** first and tap **Pair** when iOS asks: notifications use the same pairing."
-    nonisolated static let declinedMessage = "You tapped **Don't Allow**, so comma can't show your notifications. To turn them on, open **Settings → Bluetooth**, tap ⓘ next to comma and turn on **Share System Notifications**, then tap **Try again**."
+    nonisolated static let declinedMessage = "You tapped **Don't Allow**, so comma can't show your notifications. To turn them on, open **Settings → Bluetooth**, tap ⓘ next to comma and turn on **Share System Notifications**."
     nonisolated static let notAllowedMessage = "Comma isn't allowed to receive notifications yet. Tap **Allow** when iOS asks. If you tapped **Don't Allow**, open **Settings → Bluetooth**, tap ⓘ next to comma and turn on **Share System Notifications**, then tap **Try again**."
     nonisolated static let relinkMessage = "Comma didn't reconnect in time. Tap **Try again**; setup picks up where it left off."
     nonisolated static let musicWindowMessage = "Comma is still finishing music pairing. Try again in a minute."
