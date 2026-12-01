@@ -21,6 +21,25 @@ struct MappedJunctionRegression {
                        timestamp: Date().addingTimeInterval(-age))
         }
         let route = try decode([sign, light, sign, "malformed"] as [Any])
+        let handoff = try JSONSerialization.jsonObject(with: route.commaPreview!) as! [String: Any]
+        let handoffRoute = handoff["route"] as! [String: Any]
+        precondition(handoff["version"] as? Int == 1 && ((handoffRoute["geometry"] as! [String: Any])["coordinates"] as! [[Double]]).count == 2,
+                     "a straight line is sent as its two ends")
+        let wiggle: [[Double]] = (0..<20_000).map { index -> [Double] in
+            let lift: Double = index % 2 == 0 ? 0 : 0.00003
+            return [-80.0 + Double(index) * 0.00001, 43.0 + lift]
+        }
+        let reduced = PhoneRoute.commaCoordinates(wiggle)!
+        precondition(reduced.count <= PhoneRoute.commaPreviewPoints)
+        precondition(reduced.first! == wiggle.first!)
+        precondition(reduced.last! == wiggle.last!)
+        let curve = (0...400).map { index -> [Double] in
+            let angle = Double(index) / 400 * .pi
+            return [-80.0 + 0.01 * cos(angle), 43.0 + 0.01 * sin(angle)]
+        }
+        let kept = PhoneRoute.commaCoordinates(curve)!
+        precondition(kept.count > 20 && kept.count < curve.count, "curves keep their shape within a metre")
+        precondition(PhoneRoute.commaCoordinates([[-80.0, 43.0]]) == nil)
         precondition(route.startSummary(sharing: true) == "Mapbox Driving · Sends route to comma")
         let traffic = try decode([], traffic: true)
         precondition(traffic.startSummary(sharing: false) == "Mapbox Traffic · iPhone and CarPlay only")

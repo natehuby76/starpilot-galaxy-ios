@@ -63,6 +63,20 @@ import Foundation
         precondition(missed.needsPhoneReroute(for: "a", offRouteSamples: 0))
         precondition(!missed.needsPhoneReroute(for: "new trip", offRouteSamples: 10))
         precondition(!legacyFeed.needsPhoneReroute(for: "a", offRouteSamples: 10))
+        precondition(!missed.needsPhoneRoute, "an active iPhone trip reroutes through its own revision")
+        var offline = handoff
+        offline["activeRouteSource"] = "comma"
+        offline["phoneRouteTripVersion"] = 1
+        let unreachable = try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: offline))
+        precondition(unreachable.needsPhoneRoute && unreachable.revision == "a")
+        offline["status"] = "routing"
+        let stillRouting = try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: offline))
+        precondition(!stillRouting.needsPhoneRoute)
+        offline["status"] = "routeUnavailable"
+        offline.removeValue(forKey: "phoneRouteTripVersion")
+        let olderComma = try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: offline))
+        precondition(!olderComma.needsPhoneRoute,
+                     "older comma software cannot take an iPhone route")
         handoff["phoneRouteTripOnroad"] = false
         let parkedOnly = try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: handoff))
         precondition(!parkedOnly.needsPhoneReroute(for: "a", offRouteSamples: 10))

@@ -52,6 +52,7 @@ enum NativeNavigationAPI {
     }
     struct State: Decodable {
         let activeRouteSource: String?
+        let phoneRouteTripVersion: Int?
         let phoneRouteTripOnroad: Bool?
         let revision: String
         let enabled: Bool
@@ -191,6 +192,8 @@ enum NativeNavigationAPI {
         result.phoneTripOnroad = state.phoneRouteTripOnroad == true
         result.routeUnavailable = state.status == "routeUnavailable"
         result.phoneTripRevision = state.activeRouteSource == "iphone" ? state.revision : nil
+        result.revision = state.revision
+        result.phoneTripsSupported = state.phoneRouteTripVersion == 1
         result.routePoints = state.route.map { $0.map { RoutePoint(latitude: $0.latitude, longitude: $0.longitude) } }
         result.positionValidForSeconds = live ? (location?.validForMs ?? 0) / 1000 : 0
         try result.validate()

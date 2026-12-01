@@ -236,6 +236,42 @@ extension PhoneRoute {
         return endpoint
     }
 
+    static let commaPreviewLimit = 196_608
+    static let commaPreviewPoints = 6000
+
+    static func commaCoordinates(_ coordinates: [[Double]], tolerance: Double = 1) -> [[Double]]? {
+        guard coordinates.count >= 2, coordinates.allSatisfy({ $0.count >= 2 && $0[0].isFinite && $0[1].isFinite }) else { return nil }
+        let origin = coordinates[0]
+        let scale = 6_371_007.2 * Double.pi / 180
+        let xScale = scale * cos(origin[1] * Double.pi / 180)
+        let points = coordinates.map { ((($0[0] - origin[0]) * xScale), ($0[1] - origin[1]) * scale) }
+        var keep = [Bool](repeating: false, count: points.count)
+        keep[0] = true; keep[points.count - 1] = true
+        var stack = [(0, points.count - 1)]
+        while let range = stack.popLast() {
+            let (first, last) = range
+            guard last - first >= 2 else { continue }
+            let a = points[first], b = points[last]
+            let dx = b.0 - a.0, dy = b.1 - a.1, length = dx * dx + dy * dy
+            var farthest = first, deviation = 0.0
+            for index in (first + 1)..<last {
+                let p = points[index]
+                let fraction = length > 0 ? max(0, min(1, ((p.0 - a.0) * dx + (p.1 - a.1) * dy) / length)) : 0
+                let distance = hypot(p.0 - (a.0 + fraction * dx), p.1 - (a.1 + fraction * dy))
+                if distance > deviation { deviation = distance; farthest = index }
+            }
+            if deviation > tolerance {
+                keep[farthest] = true
+                stack.append((first, farthest)); stack.append((farthest, last))
+            }
+        }
+        let result = zip(coordinates, keep).filter({ $0.1 }).map { pair in
+            [(pair.0[0] * 1_000_000).rounded() / 1_000_000, (pair.0[1] * 1_000_000).rounded() / 1_000_000]
+        }
+        if result.count > commaPreviewPoints { return tolerance >= 16 ? nil : commaCoordinates(coordinates, tolerance: tolerance * 2) }
+        return result
+    }
+
     static func decodeMapboxRoutes(_ data: Data, traffic: Bool = false) throws -> [PhoneRoute] {
         return try JSONDecoder().decode(Response.self, from: data).routes.map { route in
             let segments = route.legs.flatMap(\.steps)
@@ -246,16 +282,18 @@ extension PhoneRoute {
                      instructions: next.maneuver.instruction, distance: current.distance, polyline: try current.geometry.line())
             }
             var preview: Data?
-            if route.legs.count == 1, route.geometry.coordinates.count <= 1500, segments.count <= 256 {
+            if route.legs.count == 1, segments.count <= 1024 {
                 let maneuvers: [[String: Any]] = segments.map { segment in
                     ["distance": segment.distance, "duration": segment.duration,
-                     "maneuver": ["instruction": segment.maneuver.instruction, "type": segment.maneuver.type ?? "unknown",
+                     "maneuver": ["instruction": String(segment.maneuver.instruction.prefix(256)), "type": segment.maneuver.type ?? "unknown",
                                   "modifier": segment.maneuver.modifier ?? "none"]]
                 }
-                let document: [String: Any] = ["geometry": ["coordinates": route.geometry.coordinates],
-                    "distance": route.distance, "duration": route.duration, "legs": [["steps": maneuvers]]]
-                if let encoded = try? JSONSerialization.data(withJSONObject: ["version": 1, "route": document]),
-                   encoded.count <= 65536 { preview = encoded }
+                if let coordinates = commaCoordinates(route.geometry.coordinates) {
+                    let document: [String: Any] = ["geometry": ["coordinates": coordinates],
+                        "distance": route.distance, "duration": route.duration, "legs": [["steps": maneuvers]]]
+                    if let encoded = try? JSONSerialization.data(withJSONObject: ["version": 1, "route": document]),
+                       encoded.count <= commaPreviewLimit { preview = encoded }
+                }
             }
             let line = try route.geometry.line()
             var labelsByIndex: [Int: Set<String>] = [:]
@@ -927,6 +965,19 @@ final class NavigationModel: NSObject, ObservableObject, @preconcurrency CLLocat
                     try await Task.sleep(for: .seconds(1))
                     continue
                 }
+                if snapshot.needsPhoneRoute, let revision = snapshot.revision {
+                    if !reroutingPhoneTrip {
+                        clearCommaDisplay("Comma couldn’t get a route. Finding one on iPhone…")
+                        reroutingPhoneTrip = true
+                        instruction = "Finding route on iPhone"
+                        onEvent?("Comma route unavailable; routing on iPhone")
+                    }
+                    if Date() >= nextRerouteAttempt {
+                        await replacePhoneRoute(connection: connection, destination: current, expectedRevision: revision)
+                    }
+                    try await Task.sleep(for: .seconds(1))
+                    continue
+                }
                 guard snapshot.status == "active", let instructions = snapshot.instruction else {
                     if snapshot.error?.isEmpty == false { clearCommaDisplay(snapshot.error!) }
                     else if snapshot.status == "waiting" {
@@ -1013,10 +1064,11 @@ final class NavigationModel: NSObject, ObservableObject, @preconcurrency CLLocat
         }
         let generation = revision
         let session = connection.session
+        let tracked = sentPhoneTripRevision
         func stillCurrent() -> Bool {
             !Task.isCancelled && navigating && usingComma && !commandRunning && revision == generation &&
                 connection.connected && connection.session == session && connection.deviceIdentity != nil && connection.deviceIdentity == commaIdentity &&
-                sentPhoneTripRevision == expectedRevision
+                sentPhoneTripRevision == tracked
         }
         nextRerouteAttempt = Date().addingTimeInterval(15)
         do {
