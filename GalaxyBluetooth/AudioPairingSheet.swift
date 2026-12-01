@@ -18,7 +18,7 @@ struct AudioPairingSheet: View {
                 Text("On your iPhone, open **Settings → Bluetooth** and select **\(name)** to pair music and notifications.")
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 ProgressView()
-                Text("Already says Connected? In Control Center, check whether comma is available as an audio output.")
+                Text("This is a second Bluetooth connection. You may already see comma as **Connected** under My Devices: that's this app. Scroll down to **Other Devices** and pair **\(name)** there.")
                     .font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             case .confirm(let code, _, _):
                 Text("Check that comma and this iPhone both show").multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)

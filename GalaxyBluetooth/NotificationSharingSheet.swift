@@ -38,7 +38,10 @@ struct NotificationSharingProgress: View {
             if text == NotificationSharing.needsMusicMessage, let setUpMusic {
                 Button("Set up phone music") { setUpMusic() }.buttonStyle(.borderedProminent).disabled(!bluetoothConnected)
             }
-            Button("Try again") { sharing.start() }.buttonStyle(.bordered).disabled(!bluetoothConnected)
+            // After Don't Allow iOS won't ask again: turning it on happens in iPhone Settings, so retrying here does nothing.
+            if text != NotificationSharing.declinedMessage {
+                Button("Try again") { sharing.start() }.buttonStyle(.bordered).disabled(!bluetoothConnected)
+            }
         }
     }
 }
