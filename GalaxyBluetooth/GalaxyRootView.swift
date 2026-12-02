@@ -25,6 +25,7 @@ struct GalaxyRootView: View {
     @State private var hasVisitedGalaxy = false
     @State private var appTabsExpanded = true
     @State private var showingAppTabsInGalaxy = false
+    @State private var pageBeforeNavigation = CompanionTab.galaxy
     @AppStorage(AppPreference.expandedGalaxyView) private var expandedGalaxyView = true
     @AppStorage(GalaxyToolbar.orderKey) private var galaxyToolbarOrder = ""
     private var motionDisabled: Bool { reduceMotion || !galacticalAnimations || scenePhase != .active }
@@ -108,7 +109,7 @@ struct GalaxyRootView: View {
                     }.padding(24)
                 }
                 if model.navigationEnabled && page == .navigation {
-                    NavigationHome(connection: model.navigationServices.connection, navigation: model.navigationServices.navigation, saved: model.navigationServices.saved, selectAppTab: select, submitReport: presentReport) { select(.connections) }
+                    NavigationHome(connection: model.navigationServices.connection, navigation: model.navigationServices.navigation, saved: model.navigationServices.saved, selectAppTab: select, submitReport: presentReport, close: { select(pageBeforeNavigation) }) { select(.connections) }
                 } else if page == .logs {
                     DeveloperLogsView(model: model, log: model.connectionLog, back: { select(.connections) }, submitReport: presentReport)
                 } else if model.developerMode && (page == .live || page == .diagnostics) {
@@ -149,8 +150,9 @@ struct GalaxyRootView: View {
             if DuoLayout.isEnabled && page == .navigation { Color.clear }
             else { chromeBackground.ignoresSafeArea() }
         }
-        .onChange(of: page) { _, current in
+        .onChange(of: page) { previous, current in
             showingAppTabsInGalaxy = false
+            if current == .navigation && previous != .navigation { pageBeforeNavigation = previous }
             if current == .galaxy { hasVisitedGalaxy = true }
         }
         .ignoresSafeArea(.container, edges: editorFocused ? .all : [])

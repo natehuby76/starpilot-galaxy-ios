@@ -7,6 +7,7 @@ struct NavigationHome: View {
     @ObservedObject var saved: SavedPlacesStore
     let selectAppTab: (CompanionTab) -> Void
     let submitReport: () -> Void
+    let close: () -> Void
     let openSettings: () -> Void
 
     @AppStorage(NavigationDistanceUnits.key) private var units = NavigationDistanceUnits.system
@@ -237,6 +238,7 @@ struct NavigationHome: View {
                 } header: { Text("Use a token from your Mapbox account") } footer: { Text("You can revisit map setup in Navigation settings.") }
             }
             .navigationTitle("Choose your map").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", action: close).accessibilityIdentifier("map-setup-close") } }
         }
     }
 
