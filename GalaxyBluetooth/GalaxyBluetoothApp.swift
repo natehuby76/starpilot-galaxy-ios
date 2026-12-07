@@ -336,6 +336,7 @@ final class AppModel: ObservableObject {
     @Published var pairingFailure = ""
     @Published private(set) var pairingResetNeeded = false
     @Published var showBluetoothPermission = false
+    @Published var showPhoneLiveView = false
     @Published var opened = false
     @Published var connectionMessage = String(localized: "Choose a connection, or use Automatic to follow your connection priority.")
     @Published var wantsConnection = true

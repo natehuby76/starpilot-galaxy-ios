@@ -176,6 +176,9 @@ struct GalaxyRootView: View {
         .sheet(isPresented: $model.showAudioPairing, onDismiss: { model.audioPairing.dismiss() }) {
             AudioPairingSheet(pairing: model.audioPairing) { model.showAudioPairing = false }
         }
+        .fullScreenCover(isPresented: $model.showPhoneLiveView) {
+            PhoneLiveVideoScreen { model.showPhoneLiveView = false }
+        }
         .alert("Bluetooth access needed", isPresented: $model.showBluetoothPermission) {
             Button("Open Settings") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }

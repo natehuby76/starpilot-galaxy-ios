@@ -290,6 +290,11 @@ struct ConnectionSettingsView: View {
 
     private var connectionExtras: some View {
         VStack(spacing: 8) {
+            if connected && model.transport.usesLAN {
+                row("play.rectangle.fill", title: "View StarPort", subtitle: "Watch the comma display on your phone while parked") {
+                    Button("View") { model.showPhoneLiveView = true }.accessibilityIdentifier("phone-live-view")
+                }.padding(14).background(panel, in: RoundedRectangle(cornerRadius: 16))
+            }
             row("network", title: "Galaxy tunnel", subtitle: model.tunnel.credential == nil ? "Not set up" : model.tunnel.status) {
                 Button(model.tunnel.credential == nil ? "Set up" : "Manage") { showTunnel = true }.accessibilityIdentifier("tunnel-setup")
             }.padding(14).background(panel, in: RoundedRectangle(cornerRadius: 16))

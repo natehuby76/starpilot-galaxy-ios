@@ -99,6 +99,7 @@ D15C00000000000000000901 = {isa = PBXBuildFile; fileRef = D15C000000000000000009
 		8BA587954B4079F504AAD35E /* GalaxyRequestTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80D0F5CDB02B33E408C75D8C /* GalaxyRequestTransport.swift */; };
 		A6D597850E6DD0CDFB754EF8 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F213860FC7A532DBD355109 /* CarPlaySceneDelegate.swift */; };
 		CE9010010000000000000001 /* CarPlayLiveVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE9010010000000000000002 /* CarPlayLiveVideo.swift */; };
+		CE9010010000000000000011 /* PhoneLiveVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE9010010000000000000012 /* PhoneLiveVideo.swift */; };
 		B2DE76B1CE686BDFB635FAAE /* GalaxyAssetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3BBE1488FD8A83E3983FEDE /* GalaxyAssetStore.swift */; };
 		BC3706D8A74BDB5B0AA8063E /* PairingKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43A1199899003FF3F5F30831 /* PairingKeyStore.swift */; };
 		DE64BADD40C934E610D4D505 /* GalaxyWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF41C7E4AB86DEB71B85E4F6 /* GalaxyWebView.swift */; };
@@ -159,6 +160,7 @@ D15C00000000000000000902 = {isa = PBXFileReference; lastKnownFileType = sourceco
 		8AD85D1A585138AF80FEADB9 /* CompanionDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionDiagnostics.swift; sourceTree = "<group>"; };
 		8F213860FC7A532DBD355109 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
 		CE9010010000000000000002 /* CarPlayLiveVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayLiveVideo.swift; sourceTree = "<group>"; };
+		CE9010010000000000000012 /* PhoneLiveVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLiveVideo.swift; sourceTree = "<group>"; };
 		9CEEC13202AFBF12EE3ABB99 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		9F0B8B04FE0E80BA046C0042 /* Resources/Branding.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Resources/Branding.xcassets; sourceTree = "<group>"; };
 		A172CEDCAE47474B615C54D5 /* GalaxyBluetooth.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = GalaxyBluetooth.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -277,6 +279,7 @@ D15C00000000000000000902 /* DiscordReports.swift */,
 				8AD85D1A585138AF80FEADB9 /* CompanionDiagnostics.swift */,
 				8F213860FC7A532DBD355109 /* CarPlaySceneDelegate.swift */,
 				CE9010010000000000000002 /* CarPlayLiveVideo.swift */,
+				CE9010010000000000000012 /* PhoneLiveVideo.swift */,
 CE902001000000000000000B,
 CE9020010000000000000009,
 CE9020010000000000000007,
@@ -415,6 +418,7 @@ CE9020010000000000000001,
 				28D504D2BD92FF8A8AEB68A7 /* CompanionDiagnostics.swift in Sources */,
 				A6D597850E6DD0CDFB754EF8 /* CarPlaySceneDelegate.swift in Sources */,
 				CE9010010000000000000001 /* CarPlayLiveVideo.swift in Sources */,
+				CE9010010000000000000011 /* PhoneLiveVideo.swift in Sources */,
 CE902001000000000000000C,
 CE902001000000000000000A,
 CE9020010000000000000008,
