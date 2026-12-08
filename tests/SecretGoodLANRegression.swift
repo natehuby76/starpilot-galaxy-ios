@@ -7,6 +7,7 @@ import Foundation
     var failWrite = false
     var corruptIdentity = false
     var tunnelURL: String?
+    var device: String?
     func load(_ request: URLRequest, _ limit: Int) async throws -> (Data, HTTPURLResponse) {
         calls.append(request)
         let path = request.url!.path
@@ -26,6 +27,7 @@ import Foundation
                 return (Data([0, 1]), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!)
             } else if path == "/data/runtime.json" {
                 json = ["schemaVersion": 1, "monitor": "local", "instance": corruptIdentity ? "fedcba9876543210" : "0123456789abcdef"]
+                if let device { json["device"] = device }
             } else if path == "/api/galaxy/status" {
                 json = ["paired": tunnelURL != nil, "url": tunnelURL ?? ""]
             } else if expired {
@@ -180,6 +182,49 @@ import Foundation
             return true
         }
         precondition(stale == nil, "Reject verification completed after the network or selected comma changes")
+        let deviceServer = Server()
+        let pinned = LANTransport(load: deviceServer.load)
+        try pinned.configure(address: "192.168.1.92")
+        pinned.bind(to: "0123456789abcdef")
+        deviceServer.corruptIdentity = true
+        let stalePin = await pinned.probe()
+        precondition(!stalePin && pinned.savedIdentityUnverifiable && !pinned.pairingIdentityMismatch, "A runtime pin after a restart is unconfirmed, not a different comma")
+        precondition(pinned.status.contains("Select your comma") && !pinned.status.contains("Bluetooth"), "Recovery must not depend on Bluetooth")
+        deviceServer.corruptIdentity = false
+        deviceServer.device = "00112233445566778899aabbccddeeff"
+        let adopted = await pinned.probe()
+        precondition(adopted && pinned.expectedDeviceID == "device:00112233445566778899aabbccddeeff", "Verified runtime pin upgrades to comma’s saved identity")
+        precondition(pinned.verifiedDeviceID == pinned.expectedDeviceID && !pinned.savedIdentityUnverifiable)
+        deviceServer.corruptIdentity = true
+        let rebooted = await pinned.probe()
+        precondition(rebooted, "Same comma stays verified after a restart without a paired tunnel")
+        deviceServer.device = "ffeeddccbbaa99887766554433221100"
+        let otherDevice = await pinned.probe()
+        precondition(!otherDevice && pinned.pairingIdentityMismatch && !pinned.savedIdentityUnverifiable, "Another comma must be reported as different, never as replaceable")
+        precondition(pinned.expectedDeviceID == "device:00112233445566778899aabbccddeeff")
+        deviceServer.device = nil
+        let olderSoftware = await pinned.probe()
+        precondition(!olderSoftware && pinned.savedIdentityUnverifiable && !pinned.pairingIdentityMismatch, "Missing saved identity must not downgrade to runtime matching")
+        deviceServer.device = "00112233445566778899aabbccddeeff"
+        deviceServer.tunnelURL = "https://galaxy.firestar.link/abcdefghijklmnop"
+        let tunnelPaired = await pinned.probe()
+        precondition(tunnelPaired && pinned.expectedDeviceID?.hasPrefix("galaxy:") == true, "Pairing a tunnel keeps the comma and adopts the tunnel pin")
+        for invalid in ["short", "00112233445566778899AABBCCDDEEFF", "00112233445566778899aabbccddeefg"] {
+            let data = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "monitor": "local", "instance": "0123456789abcdef", "device": invalid])
+            precondition(LANTransport.deviceIdentity(data) == nil, invalid)
+        }
+        let remoteRuntime = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "monitor": "remote", "instance": "0123456789abcdef", "device": "00112233445566778899aabbccddeeff"])
+        precondition(LANTransport.deviceIdentity(remoteRuntime) == nil)
+        let reselected = LANTransport(load: deviceServer.load)
+        deviceServer.tunnelURL = nil
+        deviceServer.corruptIdentity = true
+        try reselected.configure(address: "192.168.1.93")
+        reselected.bind(to: "0123456789abcdef")
+        let refused = await reselected.probe()
+        precondition(!refused && reselected.savedIdentityUnverifiable)
+        reselected.bind(to: nil)
+        let chosen = await reselected.probe()
+        precondition(chosen && reselected.verifiedDeviceID == "device:00112233445566778899aabbccddeeff", "An explicit selection adopts comma’s saved identity")
         print("SecretGood LAN: cookies, refresh, mutation safety, identity and isolation passed")
     }
 }

@@ -72,6 +72,29 @@ import CryptoKit
         precondition(tunneled == .started("Bellagio") && remote.count == 2 && remote[0].0.url!.absoluteString == link + "/api/navigation/status")
         precondition(!log.contains { $0.1 && $0.0.url!.path.hasPrefix("/api/navigation") })
 
+        // Without a paired tunnel the saved identity is comma's own identifier.
+        func deviceComma(_ device: String?) -> ShareClient.Load {
+            return { request, _ in
+                switch request.url!.path {
+                case "/api/auth/session": return reply(request, 200, json(["authenticated": true, "localAccess": true]), ["Set-Cookie": "galaxy_session=d; Path=/; HttpOnly"])
+                case "/data/runtime.json":
+                    var runtime: [String: Any] = ["schemaVersion": 1, "monitor": "local", "instance": "0123456789abcdef"]
+                    if let device { runtime["device"] = device }
+                    return reply(request, 200, json(runtime))
+                case "/api/navigation/status": return reply(request, 200, json(["revision": "r1"]))
+                case "/api/navigation/action": return reply(request, 200, shared)
+                default: return reply(request, 404, Data())
+                }
+            }
+        }
+        let deviceIdentity = "device:00112233445566778899aabbccddeeff"
+        let devicePinned = await ShareClient(load: deviceComma("00112233445566778899aabbccddeeff")).send(text: "x", settings: .init(address: "192.168.1.5", identity: deviceIdentity, mode: "lan"), tunnel: nil)
+        precondition(devicePinned == .started("Bellagio"))
+        for other in ["ffeeddccbbaa99887766554433221100", nil] {
+            let result = await ShareClient(load: deviceComma(other)).send(text: "x", settings: .init(address: "192.168.1.5", identity: deviceIdentity, mode: "lan"), tunnel: nil)
+            if case .unreachable = result {} else { preconditionFailure("Never send a place to a comma that does not prove the saved identity") }
+        }
+
         // Local Wi-Fi only never uses the tunnel; Bluetooth-only reaches neither.
         let unreachable = ShareClient(load: { _, _ in throw URLError(.cannotConnectToHost) })
         if case .unreachable = await unreachable.send(text: "x", settings: .init(address: "10.0.0.2", identity: nil, mode: "lan"), tunnel: .init(url: link, cookie: "t")) {} else { preconditionFailure() }

@@ -761,7 +761,16 @@ final class AppModel: ObservableObject {
         let originalMode = mode
         do {
             try candidate.configure(address: device.address)
-            guard await candidate.probe() else {
+            var verified = await candidate.probe()
+            // A pin this comma can no longer confirm, such as a runtime pin after a restart, would otherwise
+            // need Bluetooth, which Local Wi-Fi only never starts. A saved tunnel still identifies its comma.
+            if !verified, userSelected, candidate.savedIdentityUnverifiable, tunnel.credential == nil, !Task.isCancelled,
+               lan.generation == originalGeneration, mode == originalMode {
+                discoveryCheck("Selected comma \(device.address): saved identity cannot be confirmed; replacing it after user selection")
+                candidate.bind(to: nil)
+                verified = await candidate.probe()
+            }
+            guard verified else {
                 if userSelected && candidate.pairingIdentityMismatch && !Task.isCancelled
                     && lan.generation == originalGeneration && mode == originalMode {
                     pairingResetNeeded = true
@@ -829,7 +838,7 @@ final class AppModel: ObservableObject {
                 let status = try? await bluetooth.request(path: "/api/galaxy/status", method: "GET", headers: [:], body: Data())
                 guard !Task.isCancelled, wantsConnection, mode != .bluetooth, bluetooth.sessionIdentifier == session else { return }
                 let persistent = status.flatMap { $0.status == 200 ? LANTransport.persistentIdentity($0.bodyData) : nil }
-                let verified = persistent ?? value
+                let verified = persistent ?? LANTransport.deviceIdentity(identity.bodyData) ?? value
                 lan.bind(to: verified)
                 UserDefaults.standard.set(verified, forKey: "galaxy.comma.identity")
 

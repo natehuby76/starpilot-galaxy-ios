@@ -182,7 +182,8 @@ enum CommaDestination {
                 let persistent = identity.hasPrefix("galaxy:")
                 let path = persistent ? "/api/galaxy/status" : "/data/runtime.json"
                 let response = try await transport.request(path: path, method: "GET", headers: [:], body: Data())
-                let actual = persistent ? LANTransport.persistentIdentity(response.bodyData) : LANTransport.deviceID(response.bodyData)
+                let actual = persistent ? LANTransport.persistentIdentity(response.bodyData)
+                    : identity.hasPrefix("device:") ? LANTransport.deviceIdentity(response.bodyData) : LANTransport.deviceID(response.bodyData)
                 guard response.status == 200, actual == identity else { return .unreachable("Waiting for your paired comma") }
             }
             func current() -> Bool {

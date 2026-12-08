@@ -198,6 +198,7 @@ struct ShareClient {
         let (code, data) = try await call(route, "/data/runtime.json")
         guard code == 200, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               json["schemaVersion"] as? Int == 1, json["monitor"] as? String == "local" else { return false }
+        if identity.hasPrefix("device:") { return (json["device"] as? String).map { "device:" + $0 } == identity }
         return json["instance"] as? String == identity
     }
 
