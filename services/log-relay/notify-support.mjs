@@ -24,7 +24,7 @@ export function resolveReport(text, explicitUser, registry) {
   if(refs.length!==1) throw Error('Provide exactly one report reference or one copied report.');
   const reference=refs[0], users=new Set();
   if(explicitUser) users.add(explicitUser);
-  for(const match of text.matchAll(/Report from\s+<@!?(\d{1,20})>/gi)) users.add(match[1]);
+  for(const match of text.matchAll(/(?:Report from|By)\s+<@!?(\d{1,20})>/gi)) users.add(match[1]);
   for(const person of registry?.people || []) {
     if(person.platform && person.platform!=='ios') continue;
     if((person.reports||[]).some(r=>typeof r==='string' && r.toUpperCase()===reference) && person.discord_user_id) users.add(person.discord_user_id);

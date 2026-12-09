@@ -462,11 +462,13 @@ for(const platform of ['ios','android']) test(platform+' bot report pings its ma
     assert.equal(path,'/api/v10/channels/777/threads');
     posts.push('public');
     const fields=JSON.parse(options.body);
-    assert.ok(fields.message.components[0].components[0].content.includes('/333/888/888'));assert.ok(fields.name);
-    assert.ok(!fields.message.components[0].components[0].content.includes(body.logs));
+    const embed=JSON.stringify(fields.message.embeds[0]);
+    assert.ok(embed.includes('/333/888/888'));assert.ok(fields.name);
+    assert.ok(!embed.includes(body.logs));
+    assert.ok(!/wiki|donat/i.test(embed));
     const maintainer=platform==='ios'?env.REPORT_MAINTAINER_ID:botEnv.ANDROID_REPORT_MAINTAINER_ID;
     assert.deepEqual(fields.message.allowed_mentions.users,[body.user.id,maintainer]);
-    assert.ok(fields.message.components[1].components.every(button=>button.custom_id.includes(':'+platform+':')));
+    assert.ok(fields.message.components[0].components.every(button=>button.custom_id.includes(':'+platform+':')));
     if(posts.length===2)return new Response('',{status:429});
     return Response.json({id:'222',parent_id:'777',message:{id:'222',channel_id:'222'}});
   });
@@ -502,7 +504,7 @@ test('recaptured Galaxy logs resume after private rejection and use the verified
     }
     assert.ok(path.endsWith('/channels/222/messages'));
     sends.push('public receipt');
-    assert.ok(JSON.parse(options.body).components[0].components[0].content.includes('/333/888/888'));
+    assert.ok(JSON.stringify(JSON.parse(options.body).embeds).includes('/333/888/888'));
     return Response.json({id:'111',channel_id:channel});
   });
   const send=logs=>service.fetch(request('/submit',{...body,source:'galaxy',deviceCapture:true,threadID:channel,platform:'ios',logs}));

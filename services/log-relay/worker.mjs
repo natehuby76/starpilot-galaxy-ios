@@ -2,7 +2,7 @@ import {issueSummary} from './issue-summary.mjs';
 import {pollReferrals,referralStore} from './referrals.mjs';
 import {stageStorage} from './staged-report.mjs';
 import {discordTags} from './thread-tags.mjs';
-import {botPost} from './bot-delivery.mjs';
+import {botPost,ticketEmbed} from './bot-delivery.mjs';
 import { browserDiscordCallback, galaxyReportPage } from './galaxy-report.mjs';
 import { diagnosticZip } from './diagnostic-zip.mjs';
 import {claimReview, reviewStorage} from './codex-review.mjs';
@@ -470,7 +470,14 @@ export class Reports {
           await this.ctx.storage.put(key, uncertain);
         }
         payload.content += `\n\nPrivate diagnostics: ${uncertain.privateURL}`;
-        const publicPost = withDiagnostics(payload, body.publicSummary, Boolean(this.env.DISCORD_BOT_TOKEN));
+        const kind = controllerLog || (existingThread && storedReportKind(existingThread)==='controller') ? 'Bluetooth controller' : body.source === 'starport' ? 'StarPort' : body.source === 'galaxy' ? 'Galaxy connection' : platform === 'android' ? 'Android app' : 'iPhone app';
+        const publicPost = this.env.DISCORD_BOT_TOKEN ? {...payload,
+          content: recipients.map(id => '<@' + id + '>').join(' '),
+          embeds: [ticketEmbed({title: kind + (existingThread ? ' follow-up' : ' report'), text: body.description, by: body.user.id,
+            assignee: /^\d+$/.test(maintainer || '') ? maintainer : null,
+            fields: [{name: 'Reference', value: body.reference}, {name: 'Private diagnostics', value: uncertain.privateURL},
+              ...(path === '/submit-stage' && body.publicSummary ? [{name: 'Galaxy diagnostics', value: body.publicSummary}] : [])]})]}
+          : withDiagnostics(payload, body.publicSummary, false);
         const result = this.env.DISCORD_BOT_TOKEN ? await botPost(this.env,body.threadID || hook.channel_id,publicPost) : await fetch(webhook, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(publicPost), redirect: 'manual', signal: AbortSignal.timeout(15000)});
         if (!result.ok) return await rejected(result, "thread receipt");
         const message = await result.json();
