@@ -410,6 +410,12 @@ private struct AdaptiveCompanionLayout<Content: View>: View {
     private var tabs: [CompanionTab] {
         model.navigationEnabled ? [.galaxy, .navigation, .connections] : [.galaxy, .connections]
     }
+    @AppStorage(GalaxyToolbar.orderKey) private var toolbarOrder = ""
+    private var railItems: [GalaxyBarItem] {
+        let visible = GalaxyToolbar.visible(toolbarOrder, items: galaxyPage.barItems)
+        let search = galaxyPage.barItems.filter { $0.id == "search" && !visible.contains($0) }
+        return galaxyPage.barItems.filter { $0.id == "back" } + visible + search
+    }
     var body: some View {
         content()
             .environment(\.companionVerticalBar, verticalEdge != nil)
@@ -417,8 +423,7 @@ private struct AdaptiveCompanionLayout<Content: View>: View {
                 if showsGalaxyPill {
                     ToolbarItemGroup(placement: .topBarLeading) {
                         AppTabsButton(action: showAppTabs)
-                        ForEach(galaxyPage.barItems.filter { $0.id == "back" || $0.primary }
-                            .sorted { $0.id == "back" && $1.id != "back" }) { item in
+                        ForEach(railItems) { item in
                             Button { galaxyPage.activate(item) } label: {
                                 let label = Label { Text(verbatim: item.label) } icon: { Image(systemName: item.icon) }
                                 if toolbarLabels && item.primary && verticalEdge == nil {
@@ -433,7 +438,24 @@ private struct AdaptiveCompanionLayout<Content: View>: View {
                             .accessibilityValue(item.selected ? Text("Selected") : Text(""))
                             .accessibilityAddTraits(item.selected ? .isSelected : [])
                         }
-                        GalaxyPillMenu(page: galaxyPage, model: model, select: select)
+                        Menu {
+                            Section("StarPilot BT") {
+                                Button("Show app tabs", systemImage: "square.grid.2x2", action: showAppTabs)
+                                if model.navigationEnabled {
+                                    Button("Navigation", systemImage: CompanionTab.navigation.icon) { select(.navigation) }
+                                }
+                                Button("Settings", systemImage: CompanionTab.connections.icon) { select(.connections) }
+                            }
+                            Section("Galaxy") {
+                                ForEach(galaxyPage.barItems.filter { $0.id != "back" && !railItems.contains($0) }) { item in
+                                    Button { galaxyPage.activate(item) } label: {
+                                        Label { Text(verbatim: item.label) } icon: { Image(systemName: item.icon) }
+                                    }.disabled(item.disabled)
+                                }
+                            }
+                        } label: {
+                            Label("Galaxy and app options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                        }.accessibilityIdentifier("galaxy-pill-options")
                     }.axisBehavior(.verticalPreferred)
                 } else {
                     ToolbarItemGroup(placement: .topBarLeading) {
