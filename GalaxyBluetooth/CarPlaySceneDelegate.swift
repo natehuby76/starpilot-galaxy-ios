@@ -102,6 +102,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
     private var mapTemplate: CPMapTemplate?
     private var liveViewTemplate: CPMapTemplate?
     private var navigationTabs: CPTabBarTemplate?
+    private var rootTabs: CPTabBarTemplate?
     private var navigationMenu: CPListTemplate?
     private enum NavigationAction: Equatable {
         case info, map, start(UUID), directions, place(SavedPlace)
@@ -161,23 +162,38 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
     }
 
     private func enterLiveView() {
-        guard let controller, let window else { return }
+        guard let controller, let window, rootTabs != nil, mapTemplate == nil, liveViewTemplate == nil else { return }
         let live = CarPlayLiveVideoController()
         live.interfaceController = controller
         window.rootViewController = live
         let template = CPMapTemplate()
         template.automaticallyHidesNavigationBar = false
         template.leadingNavigationBarButtons = [
-            CPBarButton(title: localizedCarPlay("Live View")) { [weak self] _ in self?.selectLiveView(direct: false) },
-            CPBarButton(title: localizedCarPlay("Low delay")) { [weak self] _ in self?.selectLiveView(direct: true) }
+            CPBarButton(image: UIImage(systemName: "chevron.backward")!) { [weak self] _ in self?.returnFromLiveView() },
+            CPBarButton(title: localizedCarPlay("Live View")) { [weak self] _ in self?.selectLiveView(direct: false) }
         ]
         template.trailingNavigationBarButtons = [
+            CPBarButton(title: localizedCarPlay("Low delay")) { [weak self] _ in self?.selectLiveView(direct: true) },
             CPBarButton(title: localizedCarPlay("Frame test")) { [weak self] _ in self?.selectLiveView(frameTest: true) }
         ]
         template.mapButtons = []
         liveViewTemplate = template
-        controller.pushTemplate(template, animated: true) { [weak window] _, _ in
-            window?.rootViewController?.view.setNeedsLayout()
+        tabsReady = false
+        controller.setRootTemplate(template, animated: false) { [weak self, weak window, weak template] success, _ in
+            guard let self, let template, self.liveViewTemplate === template else { return }
+            if success { window?.rootViewController?.view.setNeedsLayout() }
+            else { self.returnFromLiveView() }
+        }
+    }
+
+    private func returnFromLiveView() {
+        guard liveViewTemplate != nil, let tabs = rootTabs else { return }
+        liveViewTemplate = nil
+        window?.rootViewController = UIViewController()
+        controller?.setRootTemplate(tabs, animated: false) { [weak self, weak tabs] success, _ in
+            guard let self, let tabs, self.rootTabs === tabs else { return }
+            self.tabsReady = success
+            if success { self.refreshNavigation() }
         }
     }
 
@@ -219,12 +235,11 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         settings.tabTitle = localizedCarPlay("Toggles")
         settings.tabImage = UIImage(systemName: "switch.2")
         guard let overview, let temperatures, let rates else { return }
-        overview.trailingNavigationBarButtons = [CPBarButton(title: localizedCarPlay("Live View")) { [weak self] _ in
-            self?.enterLiveView()
-        }]
         var pages: [CPTemplate] = [overview, temperatures, rates, settings]
         let tabs = CPTabBarTemplate(templates: pages)
         tabs.delegate = self
+        rootTabs = tabs
+        liveViewTemplate = nil
         if alpha {
             let menu = CPListTemplate(title: localizedCarPlay("Navigation"), sections: [])
             navigationTabs = tabs
@@ -242,7 +257,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
             }
         }
         controller.setRootTemplate(tabs, animated: false) { [weak self, weak tabs] success, _ in
-            guard let self, let tabs, self.navigationTabs === tabs else { return }
+            guard let self, let tabs, self.rootTabs === tabs else { return }
             self.tabsReady = success
             if success { self.refreshNavigation() }
         }
@@ -520,7 +535,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         settingsRead?.cancel(); settingsRead = nil
         stopGuidance()
         window?.rootViewController = nil; window = nil; mapController = nil; mapTemplate = nil; alphaMode = nil
-        navigationMenu = nil; navigationTabs = nil; navigationRows = []
+        navigationMenu = nil; navigationTabs = nil; navigationRows = []; rootTabs = nil; liveViewTemplate = nil
         controller = nil
         sessionConfiguration?.delegate = nil; sessionConfiguration = nil
         overview = nil; temperatures = nil; rates = nil; toggles = nil
@@ -790,7 +805,8 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
             button("Memory", icon: "memorychip", value: value(memory, "percent", "%")),
             button("Storage used", icon: "internaldrive", value: value(storage, "usedGiB", "GiB")),
             button("Uptime", icon: "clock", value: value(system, "uptimeSeconds", "s")),
-            button("Processes", icon: "list.bullet", value: value(system, "processCount", ""))
+            button("Processes", icon: "list.bullet", value: value(system, "processCount", "")),
+            button("Live View", icon: "play.rectangle") { [weak self] in self?.enterLiveView() }
         ])
         let cores = system["cores"] as? [[String: Any]] ?? []
         rates = telemetryGrid(rates, title: "CPU", icon: "cpu", buttons: cores.isEmpty ? [button("Waiting for CPU readings", icon: "cpu")] : cores.prefix(8).map {
