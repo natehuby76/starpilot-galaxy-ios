@@ -166,8 +166,10 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         let live = CarPlayLiveVideoController()
         live.interfaceController = controller
         window.rootViewController = live
+        CarPlayVideoLayout.reservesTopMenu = true
         let template = CPMapTemplate()
-        template.automaticallyHidesNavigationBar = false
+        template.mapDelegate = self
+        template.automaticallyHidesNavigationBar = true
         template.leadingNavigationBarButtons = [
             CPBarButton(image: UIImage(systemName: "chevron.backward")!) { [weak self] _ in self?.returnFromLiveView() },
             CPBarButton(title: localizedCarPlay("Live View")) { [weak self] _ in self?.selectLiveView(direct: false) }
@@ -189,6 +191,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
     private func returnFromLiveView() {
         guard liveViewTemplate != nil, let tabs = rootTabs else { return }
         liveViewTemplate = nil
+        CarPlayVideoLayout.reservesTopMenu = true
         window?.rootViewController = UIViewController()
         controller?.setRootTemplate(tabs, animated: false) { [weak self, weak tabs] success, _ in
             guard let self, let tabs, self.rootTabs === tabs else { return }
@@ -512,6 +515,18 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
             return CPTravelEstimates(distanceRemaining: display, distanceRemainingToDisplay: display, timeRemaining: seconds)
         }
         return CPTravelEstimates(distanceRemaining: display, timeRemaining: seconds)
+    }
+
+    func mapTemplateDidShowNavigationBar(_ mapTemplate: CPMapTemplate) {
+        guard mapTemplate === liveViewTemplate else { return }
+        CarPlayVideoLayout.reservesTopMenu = true
+        window?.rootViewController?.view.setNeedsLayout()
+    }
+
+    func mapTemplateDidDismissNavigationBar(_ mapTemplate: CPMapTemplate) {
+        guard mapTemplate === liveViewTemplate else { return }
+        CarPlayVideoLayout.reservesTopMenu = false
+        window?.rootViewController?.view.setNeedsLayout()
     }
 
     func mapTemplateDidCancelNavigation(_ mapTemplate: CPMapTemplate) {

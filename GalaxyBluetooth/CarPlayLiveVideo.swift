@@ -46,6 +46,7 @@ struct CarPlayVideoParser {
 
 @MainActor
 enum CarPlayVideoLayout {
+    static var reservesTopMenu = true
     static func visibleRect(in view: UIView) -> CGRect {
         var contentSafeAreas = [view.safeAreaLayoutGuide.layoutFrame, view.bounds.inset(by: view.safeAreaInsets)]
         if let window = view.window as? CPWindow {
@@ -55,7 +56,7 @@ enum CarPlayVideoLayout {
         // The factory Corolla reports zero content insets despite its 49pt
         // left dock. Reserve its edge, plus a persistent native top menu bar.
         let visible = StarPortVideoViewport.visibleRect(bounds: view.bounds, contentSafeAreas: contentSafeAreas, fallbackLeftInset: 50)
-        let menuBottom = max(visible.minY, view.bounds.minY + 44)
+        let menuBottom = max(visible.minY, view.bounds.minY + (reservesTopMenu ? 44 : 0))
         guard menuBottom < visible.maxY else { return .zero }
         return CGRect(x: visible.minX, y: menuBottom, width: visible.width, height: visible.maxY - menuBottom)
     }
