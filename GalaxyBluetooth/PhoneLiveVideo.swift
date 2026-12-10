@@ -70,7 +70,7 @@ private final class PhoneVideoConnection {
          certificate: Data?,
          received: @escaping (Data, UInt64, @escaping () -> Void) throws -> Void,
          ended: @escaping (Error?) -> Void) {
-        client = StarPortClient(host: host, certificate: certificate, log: { message in
+        client = StarPortClient(host: host, localAddress: PrivateLANHTTP.directLANSource(for: host), certificate: certificate, log: { message in
             Task { @MainActor in CarPlayLiveDiagnostics.shared.record("Phone receiver: " + message) }
         }, video: { [weak self] payload, number, _, consumed in
             Task { @MainActor in

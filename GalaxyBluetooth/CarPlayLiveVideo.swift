@@ -68,7 +68,7 @@ private final class CarPlayVideoConnection {
     private var stopped = false
     init(host: String, certificate: Data?, received: @escaping (CarPlayVideoPacket, @escaping () -> Void) throws -> Void,
          ended: @escaping (Error?) -> Void) {
-        client = StarPortClient(host: host, certificate: certificate, log: { message in
+        client = StarPortClient(host: host, localAddress: PrivateLANHTTP.directLANSource(for: host), certificate: certificate, log: { message in
             Task { @MainActor in CarPlayLiveDiagnostics.shared.record("App-only receiver: " + message) }
         }, video: { [weak self] payload, number, timestamp, consumed in
             let delivered = ProcessInfo.processInfo.systemUptime
@@ -304,7 +304,7 @@ final class CarPlayLiveVideoController: UIViewController {
                 try self.receive(packet, consumed: consumed)
             }, ended: { [weak self] error in
                 guard let self else { return }
-                CarPlayLiveDiagnostics.shared.record("Video connection ended: \(error.map { LANTransport.failureCode($0) } ?? "server closed stream")")
+                CarPlayLiveDiagnostics.shared.record("Video connection ended: \(error.map { LANTransport.failureCode($0) + "; " + String(describing: $0) } ?? "server closed stream")")
                 self.stop()
                 if let receiverError = error as? StarPortReceiverError,
                    case .certificateApprovalRequired(let certificate) = receiverError {

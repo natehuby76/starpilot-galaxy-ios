@@ -11,7 +11,7 @@ public final class StarPortClient: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private let ended: (Error) -> Void
 
-    public init(host: String, port: UInt16 = 5277, certificate: Data?, fragmentACKs: Bool = true,
+    public init(host: String, port: UInt16 = 5277, localAddress: String? = nil, certificate: Data?, fragmentACKs: Bool = true,
                 allowLoopbackForTest: Bool = false,
                 log: @escaping (String) -> Void,
                 video: @escaping (Data, UInt64, UInt64, @escaping () -> Void) -> Void,
@@ -28,6 +28,10 @@ public final class StarPortClient: @unchecked Sendable {
             let parameters = NWParameters(tls: nil, tcp: tcp)
             parameters.prohibitedInterfaceTypes = [.cellular]
             parameters.includePeerToPeer = false
+            if let localAddress {
+                parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(localAddress), port: .any)
+            }
+            log("TCP connecting to \(host):\(port.rawValue); local source=\(localAddress ?? "default route")")
             let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: parameters)
             self.connection = connection
             session = StarPortSession(certificate: certificate, fragmentACKs: fragmentACKs, write: { [weak self] bytes in
@@ -44,6 +48,7 @@ public final class StarPortClient: @unchecked Sendable {
                 case .ready:
                     log("TCP ready; local-only native tablet receiver; cellular prohibited")
                     do { try self.session?.start(); self.read() } catch { self.finish(error) }
+                case .waiting(let error): log("TCP waiting: \(error)")
                 case .failed(let error): self.finish(error)
                 default: break
                 }

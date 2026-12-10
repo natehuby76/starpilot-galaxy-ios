@@ -44,7 +44,7 @@ final class PrivateLANHTTP {
 
     // A hotspot host can have cellular as its default path and a tunnel that
     // claims the comma's address. Bind the socket to the directly attached LAN.
-    private static func directLANSource(for host: String) -> String? {
+    nonisolated static func directLANSource(for host: String) -> String? {
         var peer = in_addr()
         guard inet_pton(AF_INET, host, &peer) == 1 else { return nil }
         var interfaces: UnsafeMutablePointer<ifaddrs>?
