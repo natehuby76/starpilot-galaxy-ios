@@ -1,7 +1,7 @@
 import CoreLocation
 import Foundation
 
-/// Shares fresh fixes up to 5 Hz on Local Wi-Fi, retaining the existing cadence on other routes.
+/// Shares fresh fixes at roughly 5 Hz on fast local Wi-Fi when available.
 /// Galaxy's navigation GPS source setting controls whether comma prefers this phone or uses it as backup.
 @MainActor
 final class PhoneLocation: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
@@ -23,7 +23,7 @@ final class PhoneLocation: NSObject, ObservableObject, @preconcurrency CLLocatio
     var diagnosticSummary: String {
         let reasons = skipReasons.keys.sorted().map { "\($0)=\(skipReasons[$0] ?? 0)" }.joined(separator: ", ")
         let age = lastSuccess.map { String(format: "%.1fs", Date().timeIntervalSince($0)) } ?? "none"
-        return "offered=\(offered); skipped=\(skipped); accepted=\(accepted); failed=\(failed); consecutive failures=\(consecutiveFailures); last success age=\(age); skips=[\(reasons)]; pending=\(pending != nil); in flight=\(sending); permission=\(manager?.authorizationStatus.rawValue ?? -1); upload interval=\(transport()?.localRefreshDelay ?? 0.9)s"
+        return "offered=\(offered); skipped=\(skipped); accepted=\(accepted); failed=\(failed); consecutive failures=\(consecutiveFailures); last success age=\(age); skips=[\(reasons)]; pending=\(pending != nil); in flight=\(sending); permission=\(manager?.authorizationStatus.rawValue ?? -1); upload interval=\(Self.uploadInterval(transport()?.localRefreshDelay))s"
     }
     private func recordSkip(_ reason: String) { skipped += 1; skipReasons[reason, default: 0] += 1 }
     var onSharingChanged: ((Bool) -> Void)?
@@ -95,6 +95,12 @@ final class PhoneLocation: NSObject, ObservableObject, @preconcurrency CLLocatio
         Task { await deliver(location) }
     }
 
+    private static func uploadInterval(_ localDelay: TimeInterval?) -> TimeInterval {
+        guard let localDelay else { return 0.9 }
+        // Allow 20 ms of jitter at 5 Hz only when Wi-Fi is at its fastest setting.
+        return localDelay == 0.2 ? 0.18 : localDelay
+    }
+
     /// One upload at a time; newer callbacks replace pending fixes instead of building a queue.
     func deliver(_ location: CLLocation, now: Date = Date()) async {
         offered += 1
@@ -102,7 +108,7 @@ final class PhoneLocation: NSObject, ObservableObject, @preconcurrency CLLocatio
         if sending { pending = location; recordSkip("coalesced"); return }
         let currentTransport = transport()
         let localDelay = currentTransport?.localRefreshDelay
-        guard now.timeIntervalSince(lastSent) >= (localDelay ?? 0.9) else { recordSkip("throttled"); return }
+        guard now.timeIntervalSince(lastSent) >= Self.uploadInterval(localDelay) else { recordSkip("throttled"); return }
         if localDelay != nil, location.timestamp <= lastLocalFix { recordSkip("duplicate-fix"); return }
         guard let body = Self.payload(location, now: now) else { recordSkip("invalid-fix"); onEvent?("Fix rejected: age=\(now.timeIntervalSince(location.timestamp)); accuracy=\(location.horizontalAccuracy)"); status = "Waiting for GPS"; return }
         guard let transport = currentTransport, transport.connected else { recordSkip("disconnected"); status = "Waiting for comma"; return }
