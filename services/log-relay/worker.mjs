@@ -255,6 +255,34 @@ export async function reportTitle(ai, description, platform = 'ios', source) {
 }
 
 // One object per verified Discord user serializes submissions across retries/devices.
+async function linkPrivateReport(env, privateWebhook, state, threadURL) {
+  const message = state.privateMessage;
+  if (!message || !/^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(threadURL)) return;
+  const line = 'Report thread: ' + threadURL;
+  try {
+    let read, write;
+    if (state.botPrivate) {
+      const base = 'https://discord.com/api/v10/channels/' + message.channel_id + '/messages/' + message.id;
+      const headers = {Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN};
+      read = fetch(base, {headers, redirect: 'manual', signal: AbortSignal.timeout(10000)});
+      write = body => fetch(base, {method: 'PATCH', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(10000)});
+    } else {
+      const base = new URL(privateWebhook); base.pathname += '/messages/' + message.id; base.searchParams.set('thread_id', message.channel_id);
+      read = fetch(base, {redirect: 'manual', signal: AbortSignal.timeout(10000)});
+      write = body => fetch(base, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(10000)});
+    }
+    const current = await read;
+    if (!current.ok) return;
+    const post = await current.json();
+    if (post.id !== message.id || JSON.stringify(post).includes(threadURL)) return;
+    const text = post.components?.find(c => c.type === 17)?.components?.find(c => c.type === 10);
+    if (text) text.content += '\n' + line;
+    else if (typeof post.content === 'string' && !post.components?.length) post.content += '\n' + line;
+    else return;
+    await write(post.components?.length ? {components: post.components} : {content: post.content});
+  } catch {}
+}
+
 export class Reports {
   constructor(ctx, env) { this.ctx = ctx; this.env = env; }
   async fetch(request) {
@@ -385,7 +413,7 @@ export class Reports {
           return json({error: 'Could not prepare the diagnostics archive. Retry this report.'}, 503);
         }
       }
-      const uncertain = {fingerprint, privateURL: previous?.privateURL, botPrivate:previous?.botPrivate, title: previous?.title, status: 409, result: {error: 'Delivery is unconfirmed. Diagnostics may have arrived privately. Check with the maintainer before sending a new report.', reference: body.reference}, at: now};
+      const uncertain = {fingerprint, privateURL: previous?.privateURL, botPrivate:previous?.botPrivate, privateMessage:previous?.privateMessage, title: previous?.title, status: 409, result: {error: 'Delivery is unconfirmed. Diagnostics may have arrived privately. Check with the maintainer before sending a new report.', reference: body.reference}, at: now};
       const reservation = await this.ctx.storage.transaction(async storage => {
         const existing = await storage.get(key);
         if (existing && !existing.retryable) return existing;
@@ -466,6 +494,7 @@ export class Reports {
           if (!/^\d+$/.test(privateMessage.id || '') || !/^\d+$/.test(privateMessage.channel_id || '') ||
               (privateForum ? privateMessage.channel_id === privateHook.channel_id || privateMessage.channel_id === hook.channel_id : privateMessage.channel_id !== privateHook.channel_id)) return json(uncertain.result, 409);
           uncertain.botPrivate = botPrivate;
+          uncertain.privateMessage = {id:privateMessage.id, channel_id:privateMessage.channel_id};
           uncertain.privateURL = `https://discord.com/channels/${privateHook.guild_id}/${privateMessage.channel_id}/${privateMessage.id}`;
           await this.ctx.storage.put(key, uncertain);
         }
@@ -490,6 +519,7 @@ export class Reports {
           await storage.put(referenceKey(platform, body.reference), {threadURL:response.threadURL, ...(this.env.DISCORD_BOT_TOKEN && {botPublic:true}), ...(uncertain.botPrivate && {botPrivateURL:uncertain.privateURL})});
           await storage.put('dashboard-pending:'+platform+':'+body.reference.toUpperCase(),{platform,userID:body.user.id,reference:body.reference.toUpperCase(),title,reporter:name,created:now,threadURL:response.threadURL});
         });
+        await linkPrivateReport(this.env, privateWebhook, uncertain, response.threadURL);
         await this.flushDashboard();
         return json(response);
       } catch { return json(uncertain.result, 409); }

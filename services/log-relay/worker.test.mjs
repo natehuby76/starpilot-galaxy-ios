@@ -289,6 +289,27 @@ test('private forum creates a thread and resumes rejected public delivery withou
  }finally{globalThis.fetch=old;}
 });
 
+test('private diagnostics post links back to the report thread, and a failed edit never fails the report', async () => {
+ for (const editFails of [false, true]) {
+  const old=globalThis.fetch, edits=[]; let stored='Diagnostics from <@789> (x)\nReference: '+body.reference;
+  globalThis.fetch=async(url,options)=>{
+   const privateDestination=String(url).includes('/456/');
+   if(String(url).includes('/messages/')) {
+    if(options.method==='PATCH') {edits.push(JSON.parse(options.body)); if(editFails) throw Error('down'); stored=edits.at(-1).content; return Response.json({});}
+    return Response.json({id:'555',channel_id:'888',content:stored});
+   }
+   if(options.method!=='POST') return Response.json({guild_id:'333',channel_id:privateDestination?'666':'777'});
+   return Response.json(privateDestination?{id:'555',channel_id:'888'}:{id:'111',channel_id:'222'});
+  };
+  try {
+   const response=await new Reports({storage:storage()},{...env,DISCORD_PRIVATE_FORUM:'true'}).fetch(request('/submit',body));
+   assert.equal(response.status,200);
+   assert.equal(edits.length,1);
+   if(!editFails) assert.ok(edits[0].content.endsWith('\nReport thread: https://discord.com/channels/333/222/111'));
+  } finally {globalThis.fetch=old;}
+ }
+});
+
 const notice={userID:'789',reference:body.reference,version:'1.0.3',build:'79',ready:true,message:'Please test Bluetooth and cellular again. @everyone'};
 async function noticeStore(){const s=storage();await s.put('thread:222',{id:'222'});await s.put('report:'+body.reference,{status:200,result:{sent:true,threadURL:'https://discord.com/channels/333/222/111'}});return s;}
 test('build notice selects one owned thread, mentions reporter and maintainer, and deduplicates concurrent sends',async()=>{
