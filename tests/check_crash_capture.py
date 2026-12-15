@@ -23,6 +23,7 @@ for state in ['"foreground"', '"background"', '"terminated"']:
 assert 'old.state == "foreground"' in capture, 'Only a run that ended in the foreground counts as abnormal'
 assert 'previous run ended abnormally' in capture and 'old.version' in capture and 'old.build' in capture and 'seconds' in capture
 assert 'KERN_BOOTTIME' in capture
+assert 'phoneState == "background" && carPlayActive' in capture and 'CrashCapture.shared.setCarPlay(active)' in app, 'CarPlay running with the phone backgrounded must count as foreground'
 
 for forbidden in ['UserDefaults', 'Keychain', 'PairingKey', 'Tunnel', 'Bluetooth', 'CoreLocation', 'identifierForVendor', 'ConnectionEventLog']:
     assert forbidden not in capture, f'Crash capture must not touch {forbidden}'

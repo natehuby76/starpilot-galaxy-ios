@@ -174,7 +174,7 @@ final class AppModel: ObservableObject {
                                    "Galaxy screen updates\n" + assets.status,
                                    CrashCapture.shared.report()].joined(separator: "\n\n"))
     }
-    func setCarPlayActive(_ active: Bool) { connectionLog.record("Lifecycle: CarPlay active=\(active)"); carPlayActive = active; diagnostics.carPlayActive = active; updateMonitoring() }
+    func setCarPlayActive(_ active: Bool) { connectionLog.record("Lifecycle: CarPlay active=\(active)"); carPlayActive = active; CrashCapture.shared.setCarPlay(active); diagnostics.carPlayActive = active; updateMonitoring() }
     private func updateMonitoring() {
         // Sharing phone GPS keeps the app running in the background, so keep reconnecting too.
         if phoneActive || carPlayActive || phoneLocation.sharing || navigationActive {

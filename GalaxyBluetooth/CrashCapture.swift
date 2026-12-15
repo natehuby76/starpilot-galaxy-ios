@@ -21,6 +21,7 @@ final class CrashCapture: NSObject, MXMetricManagerSubscriber, @unchecked Sendab
         var build: String
         var boot: TimeInterval
         var os: String
+        var carPlay: Bool? = nil
     }
 
     private let queue = DispatchQueue(label: "crash-capture", qos: .utility)
@@ -30,6 +31,8 @@ final class CrashCapture: NSObject, MXMetricManagerSubscriber, @unchecked Sendab
     private var marker: Marker?
     private var timer: DispatchSourceTimer?
     private var started = false
+    private var phoneState = "foreground"
+    private var carPlayActive = false
     private(set) var previousRunSummary: String?
 
     init(directory: URL? = nil) {
@@ -77,14 +80,15 @@ final class CrashCapture: NSObject, MXMetricManagerSubscriber, @unchecked Sendab
         if let old = readMarker(), old.state == "foreground" {
             let restarted = abs(old.boot - boot) > 30
             let seconds = Int(max(0, old.lastSeen - old.launchedAt))
-            let summary = "previous run ended abnormally: build \(old.version) (\(old.build)), iOS \(old.os), up \(seconds)s, last seen \(Self.stamp(Date(timeIntervalSince1970: old.lastSeen))), device restarted since=\(restarted)"
+            let summary = "previous run ended abnormally: build \(old.version) (\(old.build)), iOS \(old.os), up \(seconds)s, last seen \(Self.stamp(Date(timeIntervalSince1970: old.lastSeen))), carplay=\(old.carPlay ?? false), device restarted since=\(restarted)"
             previousRunSummary = summary
             write(record: ["type": "previous-run-abnormal", "captured": Self.stamp(Date()), "appVersion": Self.version, "appBuild": Self.build,
                            "previousVersion": old.version, "previousBuild": old.build, "previousOS": old.os,
                            "uptimeSeconds": seconds, "lastSeen": Self.stamp(Date(timeIntervalSince1970: old.lastSeen)),
-                           "deviceRestartedSince": restarted, "exception": "none reported"],
+                           "deviceRestartedSince": restarted, "carPlay": old.carPlay ?? false, "exception": "none reported"],
                   name: "\(Int(now))-previous-run-abnormal.json")
         }
+        phoneState = state
         marker = Marker(state: state, launchedAt: now, lastSeen: now, version: Self.version, build: Self.build, boot: boot,
                         os: ProcessInfo.processInfo.operatingSystemVersionString)
         saveMarker()
@@ -100,14 +104,22 @@ final class CrashCapture: NSObject, MXMetricManagerSubscriber, @unchecked Sendab
         timer = source
     }
 
+    // The phone can be backgrounded while CarPlay is still running the app, so CarPlay counts as foreground.
     private func mark(_ state: String) {
-        queue.async {
-            guard var current = self.marker else { return }
-            current.state = state
-            current.lastSeen = Date().timeIntervalSince1970
-            self.marker = current
-            self.saveMarker()
-        }
+        queue.async { self.phoneState = state; self.refreshMarker() }
+    }
+
+    func setCarPlay(_ active: Bool) {
+        queue.async { self.carPlayActive = active; self.refreshMarker() }
+    }
+
+    private func refreshMarker() {
+        guard var current = marker else { return }
+        current.state = phoneState == "background" && carPlayActive ? "foreground" : phoneState
+        current.carPlay = carPlayActive
+        current.lastSeen = Date().timeIntervalSince1970
+        marker = current
+        saveMarker()
     }
 
     private func readMarker() -> Marker? {
