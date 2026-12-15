@@ -459,7 +459,8 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         guard let controller, !navigating else { completion?(false, nil); return }
         navigating = true
         let finished: (Bool, Error?) -> Void = { [weak self, weak controller] success, error in
-            guard let self, let controller, self.controller === controller else { return }
+            guard let self else { return }
+            guard let controller, self.controller === controller else { if self.controller == nil { self.navigating = false }; return }
             self.navigating = false
             completion?(success, error)
             if !success { self.notice(error?.localizedDescription ?? "This page could not be opened.") }
@@ -467,7 +468,8 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         // A tab container also occupies a hierarchy level. Reserve that level before pushing.
         if controller.templates.count >= 4, let parent = controller.topTemplate {
             controller.popTemplate(animated: false) { [weak self, weak controller] success, error in
-                guard let self, let controller, self.controller === controller else { return }
+                guard let self else { return }
+                guard let controller, self.controller === controller else { if self.controller == nil { self.navigating = false }; return }
                 guard success else { finished(false, error); return }
                 self.overflowParents.setObject(parent, forKey: template)
                 if let page = template as? CPBarButtonProviding {
@@ -488,10 +490,11 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         let parent = top.flatMap { overflowParents.object(forKey: $0) }
         navigating = true
         controller.popTemplate(animated: animated) { [weak self, weak controller] success, error in
-            guard let self, let controller, self.controller === controller else { return }
+            guard let self else { return }
+            guard let controller, self.controller === controller else { if self.controller == nil { self.navigating = false }; return }
             guard success else { self.navigating = false; completion?(false, error); return }
             if let top { self.overflowParents.removeObject(forKey: top) }
-            if let parent {
+            if let parent, !controller.templates.contains(where: { $0 === parent }) {
                 controller.pushTemplate(parent, animated: false) { [weak self] restored, error in
                     self?.navigating = false; completion?(restored, error)
                 }
@@ -529,7 +532,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
     }
 
     private func grid(_ title: String, icon: String, buttons: [CPGridButton]) -> CPGridTemplate {
-        precondition(!buttons.isEmpty)
+        if buttons.isEmpty { CarPlayLiveDiagnostics.shared.record("Grid built without buttons: \(title)") }
         let template = makeGrid(title: title, gridButtons: buttons)
         template.tabTitle = localizedCarPlay(title)
         template.tabImage = UIImage(systemName: icon)
@@ -591,7 +594,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
     }
 
     private func updateGrid(_ page: CPGridTemplate, buttons rawButtons: [CPGridButton]) {
-        precondition(!rawButtons.isEmpty)
+        guard !rawButtons.isEmpty else { CarPlayLiveDiagnostics.shared.record("Grid update skipped: no buttons"); return }
         let buttons = paddedButtons(rawButtons, capacity: gridSizes.object(forKey: page)?.intValue ?? 8)
         if #available(iOS 26.0, *), page.gridButtons.count == buttons.count {
             for (existing, replacement) in zip(page.gridButtons, buttons) {
@@ -1267,7 +1270,6 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         settingsRead = nil
         Task { [weak self, weak page] in
             guard let self, let page else { return }
-            defer { self.busy = false }
             do {
                 var payload: [String: Any] = ["view": view, "row": index]
                 if let selection {
@@ -1280,22 +1282,24 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
                 let confirm = CPAlertAction(title: localizedCarPlay("Save"), style: .default) { [weak self, weak page] _ in
                     guard let self, let page else { return }
                     self.controller?.dismissTemplate(animated: true) { _, _ in
+                        self.busy = false
                         guard original == self.session else { self.notice("Connection changed. Refresh settings."); return }
                         self.commit(intent, page: page)
                     }
                 }
-                let cancel = CPAlertAction(title: localizedCarPlay("Cancel"), style: .cancel) { [weak self] _ in self?.controller?.dismissTemplate(animated: true, completion: nil) }
+                let cancel = CPAlertAction(title: localizedCarPlay("Cancel"), style: .cancel) { [weak self] _ in self?.controller?.dismissTemplate(animated: true) { _, _ in self?.busy = false } }
                 let question = pending["question"] as? String ?? "Save this preference?"
                 if let detailRow, let reason = detailRow["reason"] as? String, !reason.isEmpty {
                     let details = CPAlertAction(title: self.localizedCarPlay("Details"), style: .default) { [weak self] _ in
                         self?.controller?.dismissTemplate(animated: true) { success, _ in
+                            self?.busy = false
                             if success { self?.showSettingDetails(detailRow) }
                         }
                     }
-                    self.controller?.presentTemplate(CPActionSheetTemplate(title: question, message: self.localizedCarPlay(reason),
-                        actions: [confirm, details, cancel]), animated: true, completion: nil)
+                    if !self.presentAlert(CPActionSheetTemplate(title: question, message: self.localizedCarPlay(reason),
+                        actions: [confirm, details, cancel])) { self.busy = false }
                 } else {
-                    self.controller?.presentTemplate(CPAlertTemplate(titleVariants: [question], actions: [cancel, confirm]), animated: true, completion: nil)
+                    if !self.presentAlert(CPAlertTemplate(titleVariants: [question], actions: [cancel, confirm])) { self.busy = false }
                 }
             } catch { self.notice(error.localizedDescription); self.busy = false; self.loadSettings(page) }
         }
@@ -1322,6 +1326,15 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         if index > 0 { items.append(CPBarButton(image: UIImage(systemName: "chevron.left")!) { _ in change(index - 1) }) }
         if index + 1 < count { items.append(CPBarButton(image: UIImage(systemName: "chevron.right")!) { _ in change(index + 1) }) }
         page.trailingNavigationBarButtons = items
+    }
+
+    private func presentAlert(_ template: CPTemplate) -> Bool {
+        guard let controller, controller.presentedTemplate == nil else {
+            CarPlayLiveDiagnostics.shared.record("Alert skipped: another template is already presented")
+            return false
+        }
+        controller.presentTemplate(template, animated: true, completion: nil)
+        return true
     }
 
     private func notice(_ message: String) {
