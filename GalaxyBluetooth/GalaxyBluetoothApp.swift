@@ -526,19 +526,7 @@ final class AppModel: ObservableObject {
                 guard fingerprint != self.lastNetworkPath else { return }
                 self.lastNetworkPath = fingerprint
                 self.connectionLog.record(reason)
-                self.automaticLAN?.cancel(); self.lanProbeTask?.cancel()
-                self.firstConnection?.cancel(); self.firstConnection = nil
-                self.initialDiscoveryStarted = false
-                self.pairingResetNeeded = false
-                self.discovery.networkChanged()
-                self.triedLANAddresses.removeAll()
-                self.lastLANDiscovery = .distantPast
-                self.lan.invalidate(reason: reason)
-                self.tunnelProbeTask?.cancel()
-                self.tunnel.invalidate("Network changed")
-                self.lastTunnelProbe = .distantPast
-                self.lastAddressCheck = .distantPast
-                self.discoverAutomaticLAN()
+                self.restartNetworkSearch(reason: reason, tunnelReason: "Network changed")
             }
         }
         Task { [weak self] in await self?.identifyBuildDistribution() }
@@ -718,6 +706,34 @@ final class AppModel: ObservableObject {
         wantsConnection = false; opened = false
         bluetooth.disconnect(reason: "User selected Disconnect"); lan.invalidate(reason: "User selected Disconnect")
         connectionMessage = String(localized: "Disconnected.")
+    }
+    private func restartNetworkSearch(reason: String, tunnelReason: String) {
+        automaticLAN?.cancel(); lanProbeTask?.cancel()
+        firstConnection?.cancel(); firstConnection = nil
+        initialDiscoveryStarted = false
+        pairingResetNeeded = false
+        discovery.networkChanged()
+        triedLANAddresses.removeAll()
+        lastLANDiscovery = .distantPast
+        lan.invalidate(reason: reason)
+        tunnelProbeTask?.cancel()
+        tunnel.invalidate(tunnelReason)
+        lastTunnelProbe = .distantPast
+        lastAddressCheck = .distantPast
+        discoverAutomaticLAN()
+    }
+    func resetNetworkConnection() {
+        guard !pairingInProgress else { return }
+        connectionLog.record("User reset network connection")
+        identitySession = ""; addressCheckSession = ""; localAddressNetwork = ""
+        if mode != .bluetooth { wantsConnection = true }
+        restartNetworkSearch(reason: "Network connection reset by user", tunnelReason: "Network connection reset")
+        connectionMessage = String(localized: "Network connection reset. Looking for your comma again. Your saved pairing is kept.")
+    }
+    func forgetComma() {
+        resetPairingForReconnect()
+        connectionLog.record("User forgot this comma")
+        connectionMessage = String(localized: "This comma was forgotten. Looking for a comma on Wi-Fi. Pair again when it is found.")
     }
     func resetPairingForReconnect() {
         cancelPairing()
