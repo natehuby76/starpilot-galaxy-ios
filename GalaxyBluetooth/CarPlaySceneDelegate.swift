@@ -532,7 +532,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
     }
 
     private func grid(_ title: String, icon: String, buttons: [CPGridButton]) -> CPGridTemplate {
-        if buttons.isEmpty { CarPlayLiveDiagnostics.shared.record("Grid built without buttons: \(title)") }
+        if buttons.isEmpty { NSLog("[CarPlay] %@", "Grid built without buttons: \(title)") }
         let template = makeGrid(title: title, gridButtons: buttons)
         template.tabTitle = localizedCarPlay(title)
         template.tabImage = UIImage(systemName: icon)
@@ -594,7 +594,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
     }
 
     private func updateGrid(_ page: CPGridTemplate, buttons rawButtons: [CPGridButton]) {
-        guard !rawButtons.isEmpty else { CarPlayLiveDiagnostics.shared.record("Grid update skipped: no buttons"); return }
+        guard !rawButtons.isEmpty else { NSLog("[CarPlay] %@", "Grid update skipped: no buttons"); return }
         let buttons = paddedButtons(rawButtons, capacity: gridSizes.object(forKey: page)?.intValue ?? 8)
         if #available(iOS 26.0, *), page.gridButtons.count == buttons.count {
             for (existing, replacement) in zip(page.gridButtons, buttons) {
@@ -1330,7 +1330,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
 
     private func presentAlert(_ template: CPTemplate) -> Bool {
         guard let controller, controller.presentedTemplate == nil else {
-            CarPlayLiveDiagnostics.shared.record("Alert skipped: another template is already presented")
+            NSLog("[CarPlay] %@", "Alert skipped: another template is already presented")
             return false
         }
         controller.presentTemplate(template, animated: true, completion: nil)
