@@ -48,6 +48,7 @@ struct ConnectionSettingsView: View {
     @SceneStorage("settings.galaxyExpanded") private var galaxyExpanded = false
     @SceneStorage("settings.supportExpanded") private var supportExpanded = false
     @State private var confirmForget = false
+    @State private var confirmForgetComma = false
     @State private var confirmPairingReset = false
     @State private var showMapSettings = false
     @State private var showPairingHelp = false
@@ -186,6 +187,14 @@ struct ConnectionSettingsView: View {
                     lan.bind(to: nil); UserDefaults.standard.removeObject(forKey: "galaxy.comma.identity")
                 }
             } message: { Text("This removes the saved app pairing. Pair your phone again to reconnect.") }
+            .confirmationDialog("Forget this comma?", isPresented: $confirmForgetComma, titleVisibility: .visible) {
+                Button("Forget this comma", role: .destructive) {
+                    model.autoOpenGalaxyPending = false
+                    model.forgetComma()
+                }
+            } message: {
+                Text("Removes this phone’s saved comma, local address, Bluetooth pairing and Tunnel login. Nothing is changed on your comma. Keep your phone and comma on the same Wi-Fi to find it again, then set up Bluetooth and Tunnel again.")
+            }
             .confirmationDialog("Reset app pairing and reconnect?", isPresented: $confirmPairingReset, titleVisibility: .visible) {
                 Button("Reset pairing and find comma", role: .destructive) {
                     model.autoOpenGalaxyPending = false
@@ -815,6 +824,10 @@ struct ConnectionSettingsView: View {
             message(assets.status)
             if let url = model.legacyURL { Text(url.absoluteString).font(.caption).textSelection(.enabled) }
             Button("Disconnect") { model.disconnect() }.disabled(pairing)
+            Button("Reset network connection") { model.resetNetworkConnection() }.disabled(pairing)
+            message("Use this if the app keeps timing out. It stops the current checks and searches Wi-Fi again. Your pairing and saved comma are kept.")
+            Button("Forget this comma", role: .destructive) { confirmForgetComma = true }.disabled(pairing)
+            message("Removes the saved comma, its address, Bluetooth pairing and Tunnel login from this phone, then starts a fresh search.")
         }.font(.footnote).buttonStyle(.bordered).frame(maxWidth: .infinity, alignment: .leading)
     }
 
