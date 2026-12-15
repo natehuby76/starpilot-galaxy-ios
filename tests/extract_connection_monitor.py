@@ -74,6 +74,8 @@ enum ConnectionMode: String { case automatic, bluetooth, lan }
     var selectingDiscoveredComma = false
     var pairingResetNeeded = false
     var wantsConnection = true, pairingInProgress = false, openingGalaxy = false, offerAudioPairing = false
+    var phoneSetupRequest: Int? = nil
+    func beginPhoneSetup(_ setup: Int) {}
     var mode = ConnectionMode.automatic
     var pairingKey = "saved", address = "", connectionMessage = "", lastRoute = ""
     var lastReconnect = Date.distantPast, lastGalaxyMatch = Date.distantPast

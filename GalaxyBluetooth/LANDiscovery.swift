@@ -168,7 +168,12 @@ final class LANDiscovery: NSObject, ObservableObject, @preconcurrency NetService
         let device = DiscoveredComma(id: key(sender), name: String(name.prefix(80)), address: address)
         devices.removeAll { $0.id == device.id }
         devices.append(device)
-        devices.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // Wi-Fi/LAN addresses first, comma's own hotspot (172.31.254.1) after them, then by name.
+        devices.sort { a, b in
+            let aHotspot = a.address == "172.31.254.1", bHotspot = b.address == "172.31.254.1"
+            if aHotspot != bHotspot { return bHotspot }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
         status = devices.count == 1 ? "Found one comma on Local Wi-Fi." : "Found \(devices.count) comma devices. Select yours below."
         onEvent?("Local Wi-Fi discovery found Galaxy at \(address):8082")
         onDevicesChanged?()
