@@ -194,6 +194,7 @@ final class SentryPush: ObservableObject {
 @MainActor
 final class SentryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        CrashCapture.shared.start()
         UNUserNotificationCenter.current().delegate = self
         SentryPush.shared.restore()
         return true

@@ -126,6 +126,7 @@ D15C00000000000000000901 = {isa = PBXBuildFile; fileRef = D15C000000000000000009
 		3CE86370D27F0FA029E0DC0C /* SavedPlacesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7ED5F91C4E02363F3D2207A; };
 		1882F023E5B58799A2679C59 /* StarPilotTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 385C41072CAA8F49B7CFFE70; };
 		D15C00000000000000000031 /* SentryPush.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C00000000000000000032 /* SentryPush.swift */; };
+		D15C000000000000000000C1 /* CrashCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C000000000000000000C2 /* CrashCapture.swift */; };
 		5A4E00000000000000000001 /* SharedDestination.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A4E00000000000000000002 /* SharedDestination.swift */; };
 		5A4E00000000000000000003 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A4E00000000000000000004 /* ShareInbox.swift */; };
 /* End PBXBuildFile section */
@@ -192,6 +193,7 @@ D15C00000000000000000902 = {isa = PBXFileReference; lastKnownFileType = sourceco
 		F7ED5F91C4E02363F3D2207A /* SavedPlacesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation/SavedPlacesStore.swift; sourceTree = "<group>"; };
 		385C41072CAA8F49B7CFFE70 /* StarPilotTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation/StarPilotTheme.swift; sourceTree = "<group>"; };
 		D15C00000000000000000032 /* SentryPush.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentryPush.swift; sourceTree = "<group>"; };
+		D15C000000000000000000C2 /* CrashCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashCapture.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 AB3100000000000000000003 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/mapbox/mapbox-maps-ios.git"; requirement = {kind = exactVersion; version = 11.16.0; }; };
@@ -232,6 +234,7 @@ AB3400000000000000000005 = {isa = PBXBuildFile; productRef = AB34000000000000000
 				D15C00000000000000000012 /* AudioPairing.swift */,
 				D15C00000000000000000016 /* PhoneLocation.swift */,
 				D15C00000000000000000032 /* SentryPush.swift */,
+				D15C000000000000000000C2 /* CrashCapture.swift */,
                 385C41072CAA8F49B7CFFE70 /* StarPilotTheme.swift */,
                 F7ED5F91C4E02363F3D2207A /* SavedPlacesStore.swift */,
                 E4B06AB4382FB0D4B5A4EE0F /* SavedPlaces.swift */,
@@ -389,6 +392,7 @@ CE9020010000000000000001,
 				D15C00000000000000000011 /* AudioPairing.swift in Sources */,
 				D15C00000000000000000015 /* PhoneLocation.swift in Sources */,
 				D15C00000000000000000031 /* SentryPush.swift in Sources */,
+				D15C000000000000000000C1 /* CrashCapture.swift in Sources */,
                 1882F023E5B58799A2679C59 /* StarPilotTheme.swift in Sources */,
                 3CE86370D27F0FA029E0DC0C /* SavedPlacesStore.swift in Sources */,
                 C541996DA56F5F41AFB50056 /* SavedPlaces.swift in Sources */,

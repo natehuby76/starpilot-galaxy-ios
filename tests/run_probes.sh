@@ -96,4 +96,6 @@ python3 tests/check_navigation_recovery.py
 
 python3 tests/check_sentry_push.py
 
+python3 tests/check_crash_capture.py
+
 finish
