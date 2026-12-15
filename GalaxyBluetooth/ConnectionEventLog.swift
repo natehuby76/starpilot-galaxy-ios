@@ -262,6 +262,30 @@ struct DeveloperLogsView: View {
         default: return log.report(model: model)
         }
     }
+    private func exportArchive(prefix: String, text: String) {
+        guard !exporting else { return }
+        exporting = true; exportStatus = ""
+        Task {
+            do {
+                let url = try await Task.detached(priority: .utility) {
+                    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    do {
+                        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                        let name = prefix + ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-") + ".zip"
+                        let url = directory.appendingPathComponent(name)
+                        try DiagnosticArchive.zip(text).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                        return url
+                    } catch {
+                        try? FileManager.default.removeItem(at: directory)
+                        throw error
+                    }
+                }.value
+                reportDirectory = url.deletingLastPathComponent()
+                sharedReport = GalaxyDownloadedFile(url: url)
+            } catch { exportStatus = "Couldn’t prepare diagnostics. Try again or copy the report." }
+            exporting = false
+        }
+    }
     private func previewReport() -> String {
         log.section == "Connections" ? log.report(model: model, eventLimit: 150) : selectedReport()
     }
@@ -316,31 +340,16 @@ struct DeveloperLogsView: View {
                         }.font(.subheadline).tint(muted)
                         Divider()
                         Button(exporting ? "Preparing report…" : "Export logs (.zip)") {
-                            guard !exporting else { return }
-                            exporting = true; exportStatus = ""
-                            let report = allReports()
-                            Task {
-                                do {
-                                    let url = try await Task.detached(priority: .utility) {
-                                        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-                                        do {
-                                            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                                            let name = "StarPilot-diagnostics-" + ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-") + ".zip"
-                                            let url = directory.appendingPathComponent(name)
-                                            try DiagnosticArchive.zip(report).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                                            return url
-                                        } catch {
-                                            try? FileManager.default.removeItem(at: directory)
-                                            throw error
-                                        }
-                                    }.value
-                                    reportDirectory = url.deletingLastPathComponent()
-                                    sharedReport = GalaxyDownloadedFile(url: url)
-                                } catch { exportStatus = "Couldn’t prepare diagnostics. Try again or copy the report." }
-                                exporting = false
-                            }
+                            exportArchive(prefix: "StarPilot-diagnostics-", text: allReports())
                         }.buttonStyle(.plain).font(.footnote).foregroundStyle(muted)
                             .frame(minHeight: 44, alignment: .leading).disabled(exporting).accessibilityIdentifier("save-diagnostics-zip")
+                        Button("Export crash diagnostics (.zip)") {
+                            guard CrashCapture.shared.recordCount > 0 else {
+                                exportStatus = "No crash diagnostics saved yet. iOS can deliver them up to a day after a crash."; return
+                            }
+                            exportArchive(prefix: "StarPilot-crashes-", text: CrashCapture.shared.report(maximumBytes: CrashCapture.maximumTotalBytes))
+                        }.buttonStyle(.plain).font(.footnote).foregroundStyle(muted)
+                            .frame(minHeight: 44, alignment: .leading).disabled(exporting).accessibilityIdentifier("save-crash-diagnostics-zip")
                         if !exportStatus.isEmpty { Text(exportStatus).font(.caption).foregroundStyle(.secondary) }
                         Text("For manual troubleshooting when needed.")
                             .font(.caption).foregroundStyle(muted)
