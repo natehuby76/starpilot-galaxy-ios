@@ -330,7 +330,7 @@ final class CarPlayLiveVideoController: UIViewController {
 
     private func requestCertificateApproval(_ certificate: Data, pinKey: String, identity: String) {
         guard AppModel.shared.lan.connected, AppModel.shared.lan.verifiedDeviceID == identity,
-              view.window != nil, let interfaceController else { return }
+              view.window != nil, let interfaceController, interfaceController.presentedTemplate == nil else { return }
         awaitingTrust = true
         let fingerprint = SHA256.hash(data: certificate).prefix(6).map { String(format: "%02X", $0) }.joined(separator: ":")
         status.text = "Approve this comma’s local video certificate to continue."
