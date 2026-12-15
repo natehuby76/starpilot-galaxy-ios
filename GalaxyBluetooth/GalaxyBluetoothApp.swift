@@ -171,7 +171,8 @@ final class AppModel: ObservableObject {
         ConnectionEventLog.redact([connectionLog.report(model: self),
                                    galaxyPage.report(server: server, connection: transport.label),
                                    diagnostics.diagnosticLog(),
-                                   "Galaxy screen updates\n" + assets.status].joined(separator: "\n\n"))
+                                   "Galaxy screen updates\n" + assets.status,
+                                   CrashCapture.shared.report()].joined(separator: "\n\n"))
     }
     func setCarPlayActive(_ active: Bool) { connectionLog.record("Lifecycle: CarPlay active=\(active)"); carPlayActive = active; diagnostics.carPlayActive = active; updateMonitoring() }
     private func updateMonitoring() {
@@ -486,6 +487,8 @@ final class AppModel: ObservableObject {
         diagnostics.transport = transport; diagnostics.lan = lan
         galaxyPage.recover = { [weak self] automatic in self?.recoverGalaxy(automatic: automatic) }
         server.start()
+        CrashCapture.shared.start()
+        if let summary = CrashCapture.shared.previousRunSummary { connectionLog.record("Lifecycle: " + summary) }
         discovery.onEvent = { [weak self] reason in self?.connectionLog.record(reason) }
         discovery.onDevicesChanged = { [weak self] in self?.discoverAutomaticLAN() }
         lan.onDiagnostic = { [weak self] in self?.connectionLog.record($0) }
