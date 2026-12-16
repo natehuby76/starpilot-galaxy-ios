@@ -28,6 +28,7 @@ struct ConnectionSettingsView: View {
     @AppStorage(AppPreference.expandedGalaxyView) private var expandedGalaxyView = true
     @AppStorage(AppPreference.toolbarLabels) private var toolbarLabels = true
     @AppStorage(AppPreference.liveScreenAwake) private var keepLiveAwake = true
+    @AppStorage(AppPreference.detectorOffload) private var detectorOffload = false
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage("galaxy.app.language") private var language = "en"
     @AppStorage("galaxy.galacticalAnimations") private var galacticalAnimations = true
@@ -806,6 +807,8 @@ struct ConnectionSettingsView: View {
                 if model.developerMode {
                     Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
                     toggleRow("sun.max", title: "Keep Live View awake", subtitle: "Keep the iPhone display on while Live View is open", isOn: $keepLiveAwake)
+                    Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
+                    toggleRow("cpu", title: "Detector offload (beta)", subtitle: "Run the comma object detector on this iPhone. Display only", isOn: $detectorOffload)
 
                 }
             }

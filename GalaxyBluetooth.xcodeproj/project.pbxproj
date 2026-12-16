@@ -131,6 +131,8 @@ D15C00000000000000000901 = {isa = PBXBuildFile; fileRef = D15C000000000000000009
 		D15C000000000000000000C1 /* CrashCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C000000000000000000C2 /* CrashCapture.swift */; };
 		5A4E00000000000000000001 /* SharedDestination.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A4E00000000000000000002 /* SharedDestination.swift */; };
 		5A4E00000000000000000003 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A4E00000000000000000004 /* ShareInbox.swift */; };
+		D0FF00000000000000000001 /* DetectorOffloadService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0FF00000000000000000002 /* DetectorOffloadService.swift */; };
+		D0FF00000000000000000003 /* StarPilotDetector.mlpackage in Resources */ = {isa = PBXBuildFile; fileRef = D0FF00000000000000000004 /* StarPilotDetector.mlpackage */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -198,6 +200,8 @@ D15C00000000000000000902 = {isa = PBXFileReference; lastKnownFileType = sourceco
 		385C41072CAA8F49B7CFFE70 /* StarPilotTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation/StarPilotTheme.swift; sourceTree = "<group>"; };
 		D15C00000000000000000032 /* SentryPush.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentryPush.swift; sourceTree = "<group>"; };
 		D15C000000000000000000C2 /* CrashCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashCapture.swift; sourceTree = "<group>"; };
+		D0FF00000000000000000002 /* DetectorOffloadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetectorOffloadService.swift; sourceTree = "<group>"; };
+		D0FF00000000000000000004 /* StarPilotDetector.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = StarPilotDetector.mlpackage; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 AB3100000000000000000003 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/mapbox/mapbox-maps-ios.git"; requirement = {kind = exactVersion; version = 11.16.0; }; };
@@ -234,6 +238,8 @@ AB3400000000000000000005 = {isa = PBXBuildFile; productRef = AB34000000000000000
 			children = (
 				D92135C445C249E6A5DC0012 /* PrivacyInfo.xcprivacy */,
 				D15C00000000000000000002 /* LANDiscovery.swift */,
+				D0FF00000000000000000002 /* DetectorOffloadService.swift */,
+				D0FF00000000000000000004 /* StarPilotDetector.mlpackage */,
 				D15C00000000000000000014 /* AudioPairingSheet.swift */,
 				D15C00000000000000000012 /* AudioPairing.swift */,
 				D15C0000000000000000001A /* NotificationSharingSheet.swift */,
@@ -383,6 +389,7 @@ CE9020010000000000000001,
 				C0AA00000000000000000003 /* Sora.ttf in Resources */,
 				C0AA00000000000000000005 /* Sora-OFL.txt in Resources */,
 				C0AA00000000000000000007 /* Lucide-LICENSE.txt in Resources */,
+				D0FF00000000000000000003 /* StarPilotDetector.mlpackage in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -394,6 +401,7 @@ CE9020010000000000000001,
 			buildActionMask = 2147483647;
 			files = (
 				D15C00000000000000000001 /* LANDiscovery.swift in Sources */,
+				D0FF00000000000000000001 /* DetectorOffloadService.swift in Sources */,
 				D15C00000000000000000013 /* AudioPairingSheet.swift in Sources */,
 				D15C00000000000000000011 /* AudioPairing.swift in Sources */,
 				D15C00000000000000000019 /* NotificationSharingSheet.swift in Sources */,

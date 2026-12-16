@@ -11,7 +11,7 @@ struct GalaxyBluetoothApp: App {
     @UIApplicationDelegateAdaptor(SentryAppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel.shared
     @AppStorage("galaxy.app.language") private var language = "en"
-    var body: some Scene { WindowGroup { GalaxyRootView(model: model).environment(\.locale, Locale(identifier: language)).onOpenURL { ShareInbox.shared.receive($0, model: model) }.modifier(ShareNotice()) } }
+    var body: some Scene { WindowGroup { GalaxyRootView(model: model).environment(\.locale, Locale(identifier: language)).onOpenURL { ShareInbox.shared.receive($0, model: model) }.modifier(ShareNotice()).task { DetectorOffloadService.shared.applyPreference() } } }
 }
 
 enum CompanionTab: String, CaseIterable, Identifiable {
@@ -1110,6 +1110,7 @@ enum AppPreference {
     static let toolbarLabels = "galaxy.app.toolbarLabels"
     static let rememberDestinations = "galaxy.app.rememberDestinations"
     static let liveScreenAwake = "galaxy.app.liveScreenAwake"
+    static let detectorOffload = "galaxy.app.detectorOffload"
 }
 
 enum AppAppearance: String {
