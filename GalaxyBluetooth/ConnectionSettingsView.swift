@@ -814,6 +814,7 @@ struct ConnectionSettingsView: View {
                     toggleRow("cpu", title: "Detector offload (beta)", subtitle: "Run the comma object detector on this iPhone. Display only", isOn: $detectorOffload)
                     if detectorOffload {
                         VStack(alignment: .leading, spacing: 3) {
+                            if offload.backgrounded { Text("App is in the background. iOS may pause detection until you reopen it").font(.caption2.weight(.semibold)).foregroundStyle(.orange) }
                             Text(offload.status).font(.caption2.monospaced()).foregroundStyle(muted)
                             Text(offload.addresses.isEmpty ? "No network address" : offload.addresses).font(.caption2.monospaced()).textSelection(.enabled)
                             Text(offload.announced.isEmpty ? "Announcing to comma" : offload.announced).font(.caption2).foregroundStyle(muted)

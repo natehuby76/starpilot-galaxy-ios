@@ -8,7 +8,7 @@ import CryptoKit
 let magic: [UInt8] = [0x53, 0x50, 0x4F, 0x31]
 let partSize = 1200
 let scoreLogit: Float = -0.62
-let maxRows = 120
+let maxRows = 40
 
 struct DetectorModelFile: Codable { let path: String; let sha256: String; let size: Int; let url: String }
 struct DetectorModelEntry: Codable, Identifiable { let id: String; let name: String; let version: String; let files: [DetectorModelFile] }
@@ -137,17 +137,22 @@ final class DetectorOffloadService: ObservableObject {
     private var started = false
 
     private init() {
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.backgrounded = true }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.backgrounded = false }
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.applyPreference() }
     }
     @Published var status = "starting"
     @Published var addresses = ""
     @Published var announced = ""
+    @Published var backgrounded = false
     weak var transport: PreferredTransport?
     private var announceTask: Task<Void, Never>?
     private var announcedHost = ""
     private var lastAnnounce = Date.distantPast
     private var model: MLModel?
     private var current: UInt32 = 0
+    private var doneSeq: UInt32?
+    private var dups = 0
     private var parts: [Int: Data] = [:]
     private var partCount = 0
     private var sentNs: UInt64 = 0
@@ -266,7 +271,7 @@ final class DetectorOffloadService: ObservableObject {
     }
 
     private func report() {
-        let m = "rx \(rx) bad \(bad) inferFail \(inferFail) sent \(sent) sendErr \(sendErr) drop \(dropped) frames \(frames) avg \(String(format: "%.1f", frames > 0 ? totalMs / Double(frames) : 0)) ms dec/pack/pred/rows \(String(format: "%.1f/%.1f/%.1f/%.1f", frames > 0 ? tDec * 1000 / Double(frames) : 0, frames > 0 ? tPack * 1000 / Double(frames) : 0, frames > 0 ? tPred * 1000 / Double(frames) : 0, frames > 0 ? tRows * 1000 / Double(frames) : 0)) \(firstErr)"
+        let m = "rx \(rx) bad \(bad) inferFail \(inferFail) sent \(sent) sendErr \(sendErr) drop \(dropped) dup \(dups) frames \(frames) avg \(String(format: "%.1f", frames > 0 ? totalMs / Double(frames) : 0)) ms dec/pack/pred/rows \(String(format: "%.1f/%.1f/%.1f/%.1f", frames > 0 ? tDec * 1000 / Double(frames) : 0, frames > 0 ? tPack * 1000 / Double(frames) : 0, frames > 0 ? tPred * 1000 / Double(frames) : 0, frames > 0 ? tRows * 1000 / Double(frames) : 0)) \(firstErr)"
         DispatchQueue.main.async { self.status = m }
     }
 
@@ -276,6 +281,7 @@ final class DetectorOffloadService: ObservableObject {
         guard d.count >= 24, Array(d[0..<4]) == magic, d[4] == 1 else { bad += 1; return }
         let idx = Int(d.u16(6)), count = Int(d.u16(8))
         let seq = d.u32(10)
+        if seq == doneSeq { dups += 1; return }
         if seq != current {
             if seq < current && current - seq < 1000 { return }
             current = seq; parts = [:]; partCount = count; sentNs = d.u64(14); firstArrival = Date()
@@ -285,7 +291,7 @@ final class DetectorOffloadService: ObservableObject {
         var blob = Data()
         for i in 0..<partCount { guard let p = parts[i] else { return }; blob.append(p) }
         parts = [:]
-        if Date().timeIntervalSince(firstArrival) > 0.14 { dropped += 1; return }
+        if Date().timeIntervalSince(firstArrival) > 0.14 { dropped += 1; doneSeq = seq; return }
         let t0 = Date()
         guard let rows = infer(blob) else { inferFail += 1; firstErr = "infer failed blob \(blob.count)"; report(); return }
         let ms = Date().timeIntervalSince(t0) * 1000
@@ -297,6 +303,7 @@ final class DetectorOffloadService: ObservableObject {
         out.append(le16(UInt16(rows.count)))
         for r in rows { out.append(r) }
         reply(out, from)
+        doneSeq = seq
         frames += 1; totalMs += ms
         if frames % 15 == 0 { report() }
     }
