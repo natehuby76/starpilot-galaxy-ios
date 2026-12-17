@@ -13,6 +13,7 @@ struct ConnectionSettingsView: View {
     @ObservedObject var location: PhoneLocation
     @ObservedObject var audio: AudioPairing
     @ObservedObject private var sentry = SentryPush.shared
+    @ObservedObject private var offload = DetectorOffloadService.shared
     @AppStorage(ShareGroup.sentryPreviewCameraKey, store: UserDefaults(suiteName: ShareGroup.id))
     private var sentryPreviewCamera = ShareGroup.SentryPreviewCamera.wide
     @ObservedObject private var tunnel: TunnelTransport
@@ -809,6 +810,13 @@ struct ConnectionSettingsView: View {
                     toggleRow("sun.max", title: "Keep Live View awake", subtitle: "Keep the iPhone display on while Live View is open", isOn: $keepLiveAwake)
                     Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
                     toggleRow("cpu", title: "Detector offload (beta)", subtitle: "Run the comma object detector on this iPhone. Display only", isOn: $detectorOffload)
+                    if detectorOffload {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(offload.status).font(.caption2.monospaced()).foregroundStyle(muted)
+                            Text(offload.addresses.isEmpty ? "No network address" : offload.addresses).font(.caption2.monospaced()).textSelection(.enabled)
+                            Text("Set PhoneOffloadHost on the comma to the en0 address. Same Wi-Fi as the comma").font(.caption2).foregroundStyle(muted)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 13).padding(.vertical, 6).onAppear { offload.refreshAddresses() }
+                    }
 
                 }
             }

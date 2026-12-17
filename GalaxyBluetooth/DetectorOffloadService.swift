@@ -32,6 +32,8 @@ final class DetectorOffloadService: ObservableObject {
         if UserDefaults.standard.bool(forKey: AppPreference.detectorOffload) { start() } else { stop() }
     }
 
+    func refreshAddresses() { addresses = localAddresses().joined(separator: "\n") }
+
     func stop() {
         guard started else { return }
         started = false
