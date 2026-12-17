@@ -24,8 +24,6 @@ final class PhoneUpdateService: ObservableObject {
     private var relayPort: UInt16 = 0
     private var heartbeat: Task<Void, Never>?
     private var job: Task<Void, Never>?
-    private var branch = ""
-    private var startCommit = ""
     private var idleTimerWasDisabled = false
 
     var busy: Bool { [.checking, .installing, .restarting].contains(phase) }
@@ -35,15 +33,26 @@ final class PhoneUpdateService: ObservableObject {
 
     // MARK: Flow
 
+    var canStop: Bool { busy && phase != .restarting && !pastPointOfNoReturn }
+    private var pastPointOfNoReturn = false
+    private var generation = 0
+    private var leased = false
+    private var lastAck = Date.distantPast
+
+    func refresh() {
+        guard !busy, transport?.connected == true, transport?.usesLAN == true else { return }
+        Task { _ = try? await refreshStatus() }
+    }
+
     func check() {
         guard !busy else { return }
-        run(.checking) { [self] in
-            try await begin()
+        run(.checking) { [self] gen in
             let status = try await refreshStatus()
             guard status.parked else { throw Fail(text: status.reason ?? "Park the car and switch the comma offroad first.") }
+            try await begin(gen)
             message = "Asking GitHub through your iPhone…"
-            try await post("/api/software/action", ["action": "check"])
-            try await waitForRequest(timeout: 100, label: "Checking for updates")
+            let request = try await post("/api/software/action", ["action": "check"])
+            try await waitForRequest(gen, id: request, timeout: 100, label: "Checking for updates")
             let after = try await refreshStatus()
             await endRelay()
             if after.osRequired {
@@ -61,48 +70,57 @@ final class PhoneUpdateService: ObservableObject {
 
     func install() {
         guard phase == .available || phase == .failed else { return }
-        run(.installing) { [self] in
-            try await begin()
+        run(.installing) { [self] gen in
             let status = try await refreshStatus()
             guard status.parked else { throw Fail(text: status.reason ?? "Park the car and switch the comma offroad first.") }
             guard status.canUpdate else { throw Fail(text: status.reason ?? "The comma updater isn’t ready. Try checking again.") }
             guard !status.osRequired else { throw Fail(text: "This update needs a new operating system image. Use Wi-Fi with internet.") }
-            startCommit = status.commit
+            guard Self.validCommit(status.commit) else { throw Fail(text: "The comma didn’t report its installed version.") }
+            try await begin(gen)
             message = "Downloading through your iPhone…"
-            try await post("/api/software/action", ["action": "update", "branch": status.target])
-            try await watchInstall()
+            let request = try await post("/api/software/action", ["action": "update", "branch": status.target])
+            try await watchInstall(gen, from: status, request: request)
         }
     }
 
     func rollback() {
         guard !busy, canRollback else { return }
-        run(.installing) { [self] in
+        run(.installing) { [self] gen in
             let status = try await refreshStatus()
             guard status.parked else { throw Fail(text: status.reason ?? "Park the car and switch the comma offroad first.") }
-            startCommit = status.commit
+            guard Self.validCommit(status.commit) else { throw Fail(text: "The comma didn’t report its installed version.") }
             message = "Restoring the previous version…"
-            try await post("/api/software/action", ["action": "rollback", "branch": status.branch])
-            try await watchInstall()
+            let request = try await post("/api/software/action", ["action": "rollback", "branch": status.branch])
+            try await watchInstall(gen, from: status, request: request)
         }
     }
 
     func cancel() {
+        guard canStop else { return }
+        generation += 1
         job?.cancel()
+        phase = .idle; message = "Stopped. The comma keeps its current version."
         Task { await endRelay() }
-        if busy { phase = .idle; message = "Stopped. The comma keeps its current version." }
+        keepAwake(false)
     }
 
-    private func run(_ start: Phase, _ body: @escaping @MainActor () async throws -> Void) {
+    private static func validCommit(_ value: String) -> Bool {
+        value.count == 40 && value.allSatisfy { $0.isHexDigit && !$0.isUppercase }
+    }
+
+    private func run(_ start: Phase, _ body: @escaping @MainActor (Int) async throws -> Void) {
+        generation += 1
+        let gen = generation
         job?.cancel()
-        phase = start; percent = nil; message = ""
+        phase = start; percent = nil; message = ""; pastPointOfNoReturn = false
         keepAwake(true)
         job = Task { [self] in
-            do { try await body() }
-            catch is CancellationError {}
-            catch let fail as Fail { phase = .failed; message = fail.text }
-            catch { phase = .failed; message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
             await endRelay()
-            keepAwake(false)
+            do { try await body(gen) }
+            catch is CancellationError {}
+            catch let fail as Fail { if gen == generation { phase = .failed; message = fail.text } }
+            catch { if gen == generation { phase = .failed; message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription } }
+            if gen == generation { await endRelay(); keepAwake(false) }
         }
     }
 
@@ -113,33 +131,38 @@ final class PhoneUpdateService: ObservableObject {
 
     // MARK: Relay
 
-    private func begin() async throws {
+    private func begin(_ gen: Int) async throws {
         guard let transport, transport.connected, transport.usesLAN else {
             throw Fail(text: "Connect to the comma over Local Wi-Fi or its hotspot first.")
         }
-        await endRelay()
-        let onHotspot = Self.onCommaHotspot()
-        let relay = UpdateRelay(cellularOnly: onHotspot)
+        let relay = UpdateRelay(cellularOnly: true)
         let port: UInt16? = await withCheckedContinuation { continuation in relay.start { continuation.resume(returning: $0) } }
-        guard let port else { throw Fail(text: "Couldn’t start the phone relay (\(relay.failure)). Allow Local Network access for this app in Settings.") }
-        self.relay = relay; relayPort = port
+        guard let port else {
+            relay.stop()
+            throw Fail(text: "Couldn’t start the phone relay (\(relay.failure)). Allow Local Network access for this app in Settings.")
+        }
+        guard gen == generation else { relay.stop(); throw CancellationError() }
+        self.relay = relay; relayPort = port; leased = false
         try await sendLease()
+        leased = true; lastAck = Date()
         heartbeat = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
-                guard let self, !Task.isCancelled else { return }
-                do { try await self.sendLease() }
-                catch let fail as Fail { await self.leaseLost(fail.text) }
-                catch {}
+                try? await Task.sleep(for: .seconds(4))
+                guard let self, !Task.isCancelled, gen == self.generation else { return }
+                do { try await self.sendLease(); self.lastAck = Date() }
+                catch let fail as Fail { self.leaseLost(gen, fail.text); return }
+                catch { if Date().timeIntervalSince(self.lastAck) > 12 { self.leaseLost(gen, "Lost contact with the comma while it was downloading."); return } }
             }
         }
     }
 
-    private func leaseLost(_ text: String) {
-        guard busy, phase != .restarting else { return }
-        job?.cancel(); heartbeat?.cancel()
+    private func leaseLost(_ gen: Int, _ text: String) {
+        guard gen == generation, busy, !pastPointOfNoReturn else { return }
+        generation += 1
+        job?.cancel()
         phase = .failed; message = text
         Task { await endRelay() }
+        keepAwake(false)
     }
 
     private func sendLease() async throws {
@@ -158,10 +181,12 @@ final class PhoneUpdateService: ObservableObject {
     private func endRelay() async {
         heartbeat?.cancel(); heartbeat = nil
         guard let relay else { return }
+        let owned = leased
+        leased = false
         cellularMB = Double(relay.totalBytes()) / 1_048_576
         self.relay = nil
         relay.stop()
-        if let transport, transport.connected, let body = try? JSONSerialization.data(withJSONObject: ["release": true]) {
+        if owned, let transport, transport.connected, let body = try? JSONSerialization.data(withJSONObject: ["release": true]) {
             _ = try? await transport.request(path: "/api/companion/update-source", method: "POST", headers: ["Content-Type": "application/json"], body: body)
         }
     }
@@ -171,15 +196,10 @@ final class PhoneUpdateService: ObservableObject {
     private struct Snapshot {
         var parked = false, reason: String?, osRequired = false, updateAvailable = false, canUpdate = false
         var branch = "", target = "", commit = "", display = "", progressStage = "", progressDetail = ""
-        var progressPercent: Double?, requestState = "", requestError = "", canRollback = false
+        var progressPercent: Double?, requestState = "", requestError = "", requestID = "", requestAction = "", requestOutcome = "", canRollback = false
     }
 
-    private func refreshStatus() async throws -> Snapshot {
-        guard let transport else { throw Fail(text: "Not connected to the comma.") }
-        let response = try await transport.request(path: "/api/software/status?history=0", method: "GET", headers: [:], body: Data())
-        guard response.status == 200, let json = try JSONSerialization.jsonObject(with: response.bodyData) as? [String: Any] else {
-            throw Fail(text: Self.errorText(response) ?? "The comma software status isn’t available (HTTP \(response.status)).")
-        }
+    private func parse(_ json: [String: Any]) -> Snapshot {
         var s = Snapshot()
         let installed = json["installed"] as? [String: Any] ?? [:]
         let updater = json["updater"] as? [String: Any] ?? [:]
@@ -203,77 +223,104 @@ final class PhoneUpdateService: ObservableObject {
         if let request = operations["request"] as? [String: Any] {
             s.requestState = request["state"] as? String ?? ""
             s.requestError = request["error"] as? String ?? ""
+            s.requestID = request["id"] as? String ?? ""
+            s.requestAction = request["action"] as? String ?? ""
+            s.requestOutcome = request["outcome"] as? String ?? ""
         }
+        return s
+    }
+
+    private func refreshStatus() async throws -> Snapshot {
+        guard let transport else { throw Fail(text: "Not connected to the comma.") }
+        let response = try await transport.request(path: "/api/software/status?history=0", method: "GET", headers: [:], body: Data())
+        guard response.status == 200, let json = try JSONSerialization.jsonObject(with: response.bodyData) as? [String: Any] else {
+            throw Fail(text: Self.errorText(response) ?? "The comma software status isn’t available (HTTP \(response.status)).")
+        }
+        let s = parse(json)
         let short = String(s.commit.prefix(7))
         installedText = [s.branch, s.display, short].filter { !$0.isEmpty }.joined(separator: " · ")
         targetText = s.target
         canRollback = s.canRollback
-        branch = s.branch
         return s
     }
 
-    private func post(_ path: String, _ fields: [String: Any]) async throws {
+    /// Returns the id of the request the comma accepted.
+    @discardableResult
+    private func post(_ path: String, _ fields: [String: Any]) async throws -> String {
         guard let transport else { throw Fail(text: "Not connected to the comma.") }
         let body = try JSONSerialization.data(withJSONObject: fields)
         let response = try await transport.request(path: path, method: "POST", headers: ["Content-Type": "application/json"], body: body)
         guard response.status == 200 else { throw Fail(text: Self.errorText(response) ?? "The comma refused the request (HTTP \(response.status)).") }
+        guard let json = try? JSONSerialization.jsonObject(with: response.bodyData) as? [String: Any] else { return "" }
+        let operations = json["operations"] as? [String: Any] ?? json
+        return (operations["request"] as? [String: Any])?["id"] as? String ?? ""
     }
 
-    private func waitForRequest(timeout: TimeInterval, label: String) async throws {
+    private func waitForRequest(_ gen: Int, id: String, timeout: TimeInterval, label: String) async throws {
         let deadline = Date().addingTimeInterval(timeout)
+        var misses = 0
         while Date() < deadline {
             try Task.checkCancellation()
+            guard gen == generation else { throw CancellationError() }
             try await Task.sleep(for: .seconds(2))
-            let s = try await refreshStatus()
+            let s: Snapshot
+            do { s = try await refreshStatus(); misses = 0 }
+            catch let fail as Fail { throw fail }
+            catch { misses += 1; if misses > 5 { throw error }; continue }
             if let relay { cellularMB = Double(relay.totalBytes()) / 1_048_576 }
+            guard id.isEmpty || s.requestID == id else { continue }
             if s.requestState == "failed" { throw Fail(text: s.requestError.isEmpty ? "\(label) failed." : s.requestError) }
-            if s.requestState != "pending" { return }
+            if s.requestState == "complete" { return }
             message = s.progressDetail.isEmpty ? label + "…" : s.progressDetail
         }
         throw Fail(text: "\(label) took too long. The comma keeps its current version.")
     }
 
-    private func watchInstall() async throws {
+    private func watchInstall(_ gen: Int, from start: Snapshot, request id: String) async throws {
         var offlineSince: Date?
+        var misses = 0
         var released = false
         let deadline = Date().addingTimeInterval(1800)
+        let known: Set<String> = ["applying", "agnos", "submodules", "rebooting", "complete"]
         while Date() < deadline {
             try Task.checkCancellation()
+            guard gen == generation else { throw CancellationError() }
             try await Task.sleep(for: .seconds(2))
             if let relay { cellularMB = Double(relay.totalBytes()) / 1_048_576 }
             let s: Snapshot
-            do { s = try await refreshStatus() }
+            do { s = try await refreshStatus(); misses = 0 }
+            catch let fail as Fail where offlineSince == nil && !released && !pastPointOfNoReturn { throw fail }
             catch is CancellationError { throw CancellationError() }
             catch {
-                if phase == .restarting || released || offlineSince != nil {
-                    phase = .restarting
+                misses += 1
+                if released || pastPointOfNoReturn || misses > 5 {
+                    phase = .restarting; pastPointOfNoReturn = true
                     offlineSince = offlineSince ?? Date()
                     message = "Comma is restarting. Reconnecting automatically…"
-                    if Date().timeIntervalSince(offlineSince!) > 420 { throw Fail(text: "The comma hasn’t come back after 7 minutes. Check it, it will keep trying to boot the new version.") }
-                    continue
-                }
-                throw error
+                    if Date().timeIntervalSince(offlineSince!) > 420 { throw Fail(text: "The comma hasn’t come back after 7 minutes. It keeps trying to boot; check it.") }
+                } else if misses > 5 { throw error }
+                continue
             }
             offlineSince = nil
-            if s.commit != startCommit, !startCommit.isEmpty {
+            let mine = id.isEmpty || s.requestID == id
+            if mine, s.requestState == "failed" { throw Fail(text: s.requestError.isEmpty ? "The comma update failed. Nothing was changed." : s.requestError) }
+            if s.progressStage == "error" { throw Fail(text: s.progressDetail.isEmpty ? "The comma update failed. Nothing was changed." : s.progressDetail) }
+            if Self.validCommit(s.commit), s.commit != start.commit {
                 phase = .done; percent = nil
-                message = "Updated to \(installedText). Previous version is kept for rollback."
+                message = "Updated to \(installedText). The previous version stays available under Previous version."
                 return
             }
-            if s.requestState == "failed" { throw Fail(text: s.requestError.isEmpty ? "The comma update failed. Nothing was changed." : s.requestError) }
-            if s.progressStage == "error" { throw Fail(text: s.progressDetail.isEmpty ? "The comma update failed. Nothing was changed." : s.progressDetail) }
-            percent = s.progressPercent
-            if !s.progressDetail.isEmpty { message = s.progressDetail }
-            let fetching = ["preparing", "fetching", "validating"].contains(s.progressStage) || s.progressStage.isEmpty && s.requestState == "pending"
-            if !fetching, !released, !s.progressStage.isEmpty {
-                released = true
-                await endRelay()
-            }
-            if s.progressStage == "rebooting" || s.progressStage == "complete" { phase = .restarting }
-            if s.requestState == "complete", s.commit == startCommit, s.progressStage.isEmpty || s.progressStage == "complete" {
+            if mine, s.requestState == "complete", s.requestOutcome == "up_to_date", s.commit == start.commit {
                 phase = .upToDate; message = "Comma is already on the newest version."
                 return
             }
+            percent = s.progressPercent
+            if !s.progressDetail.isEmpty { message = s.progressDetail }
+            if known.contains(s.progressStage), !released {
+                released = true; pastPointOfNoReturn = true
+                await endRelay()
+            }
+            if s.progressStage == "rebooting" || s.progressStage == "complete" || (mine && s.requestOutcome == "restarting") { phase = .restarting; pastPointOfNoReturn = true }
         }
         throw Fail(text: "The update didn’t finish in 30 minutes. The comma keeps its current version unless it reports otherwise.")
     }
@@ -282,20 +329,6 @@ final class PhoneUpdateService: ObservableObject {
         guard let json = (try? JSONSerialization.jsonObject(with: response.bodyData)) as? [String: Any],
               let text = json["error"] as? String, !text.isEmpty else { return nil }
         return String(text.prefix(240))
-    }
-
-    private static func onCommaHotspot() -> Bool {
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0, let first = list else { return false }
-        defer { freeifaddrs(list) }
-        for p in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            let a = p.pointee
-            guard let addr = a.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET), String(cString: a.ifa_name).hasPrefix("en") else { continue }
-            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
-            if String(cString: host).hasPrefix("172.31.254.") { return true }
-        }
-        return false
     }
 
     // MARK: StarPort logs

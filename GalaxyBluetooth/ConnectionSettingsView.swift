@@ -373,6 +373,7 @@ struct ConnectionSettingsView: View {
             }.buttonStyle(.plain).accessibilityIdentifier("comma-update-row")
             if showCommaUpdate {
                 VStack(alignment: .leading, spacing: 10) {
+                    Color.clear.frame(height: 0).onAppear { commaUpdate.refresh() }
                     if !commaUpdate.installedText.isEmpty { detailLine("Installed", commaUpdate.installedText) }
                     if commaUpdate.phase == .available || commaUpdate.phase == .installing { detailLine("Update to", commaUpdate.targetText) }
                     if commaUpdate.busy {
@@ -384,7 +385,7 @@ struct ConnectionSettingsView: View {
                     if commaUpdate.cellularMB > 0 { detailLine("Phone data used", String(format: "%.1f MB", commaUpdate.cellularMB)) }
                     HStack(spacing: 8) {
                         if commaUpdate.busy {
-                            Button("Stop") { commaUpdate.cancel() }.buttonStyle(.bordered).tint(.red).frame(minHeight: 44)
+                            if commaUpdate.canStop { Button("Stop") { commaUpdate.cancel() }.buttonStyle(.bordered).tint(.red).frame(minHeight: 44) }
                         } else {
                             Button("Check") { commaUpdate.check() }.buttonStyle(.bordered).disabled(!commaUpdate.canStart).frame(minHeight: 44)
                                 .accessibilityIdentifier("comma-update-check")

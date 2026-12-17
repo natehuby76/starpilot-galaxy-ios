@@ -3,6 +3,12 @@ import Network
 
 /// Lets the comma's own updater download through this iPhone when the comma has no internet (comma hotspot).
 /// The comma still performs the fetch, checks and install. This only relays its HTTPS to a short allowlist of hosts.
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var used = false
+    func take() -> Bool { lock.lock(); defer { lock.unlock() }; if used { return false }; used = true; return true }
+}
+
 final class UpdateRelay: @unchecked Sendable {
     static let allowedHosts = ["github.com", "gitlab.com", "update.firestar.link"]
     static let allowedSuffixes = [".github.com", ".gitlab.com", ".githubusercontent.com"]
@@ -29,7 +35,9 @@ final class UpdateRelay: @unchecked Sendable {
 
     static func hostAllowed(_ host: String, port: Int) -> Bool {
         let host = host.lowercased()
-        guard port == 443, !host.isEmpty, host.count < 254 else { return false }
+        guard port == 443, !host.isEmpty, host.count < 254,
+              host.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 || $0 == 46 }),
+              !host.split(separator: ".", omittingEmptySubsequences: false).contains(where: { $0.isEmpty }) else { return false }
         return allowedHosts.contains(host) || allowedSuffixes.contains(where: { host.hasSuffix($0) && host.count > $0.count })
     }
 
@@ -64,16 +72,21 @@ final class UpdateRelay: @unchecked Sendable {
             do {
                 let listener = try NWListener(using: .tcp)
                 self.listener = listener
-                var announced = false
+                let once = Once()
                 listener.stateUpdateHandler = { [weak self] state in
                     switch state {
                     case .ready:
-                        if !announced { announced = true; ready(listener.port?.rawValue) }
+                        if once.take() { ready(listener.port?.rawValue) }
                     case .failed(let error):
                         self?.failure = "relay: \(error.localizedDescription)"
-                        if !announced { announced = true; ready(nil) }
+                        if once.take() { ready(nil) }
+                    case .waiting(let error):
+                        self?.failure = "relay: \(error.localizedDescription)"
                     default: break
                     }
+                }
+                queue.asyncAfter(deadline: .now() + 6) { [weak self] in
+                    if once.take() { self?.failure = (self?.failure.isEmpty ?? true) ? "relay: listener timed out" : (self?.failure ?? ""); ready(nil) }
                 }
                 listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
                 listener.start(queue: queue)
@@ -182,22 +195,32 @@ final class UpdateRelay: @unchecked Sendable {
             upstream.start(queue: relay.workQueue)
         }
 
+        var finishedDirections = 0
+
         func pump(from: NWConnection, to: NWConnection) {
             from.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, complete, error in
                 guard let self, !self.done else { return }
                 if let data, !data.isEmpty {
                     self.lastActivity = Date()
                     self.relay?.add(data.count)
-                    to.send(content: data, completion: .contentProcessed { [weak self] sendError in
+                    to.send(content: data, isComplete: false, completion: .contentProcessed { [weak self] sendError in
                         guard let self else { return }
-                        if sendError != nil { self.cancel() } else if !complete && error == nil { self.pump(from: from, to: to) } else { self.cancel() }
+                        if sendError != nil { self.cancel() }
+                        else if complete || error != nil { self.finishDirection(to) }
+                        else { self.pump(from: from, to: to) }
                     })
                 } else if complete || error != nil {
-                    self.cancel()
+                    self.finishDirection(to)
                 } else {
                     self.pump(from: from, to: to)
                 }
             }
+        }
+
+        func finishDirection(_ to: NWConnection) {
+            finishedDirections += 1
+            if finishedDirections >= 2 { return cancel() }
+            to.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
         }
 
         func cancel() {
