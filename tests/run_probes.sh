@@ -66,6 +66,7 @@ probe secretgood-assets-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/HTTP.sw
 python3 tests/extract_legacy_link.py "$test_dir/LegacyLinkProbe.swift"
 probe legacy-link-tests "$test_dir/LegacyLinkProbe.swift"
 
+probe update-relay-tests GalaxyBluetooth/UpdateRelay.swift tests/UpdateRelayRegression.swift
 probe loopback-recovery-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/HTTP.swift GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/NetworkTransport.swift GalaxyBluetooth/PrivateLANHTTP.swift GalaxyBluetooth/LoopbackServer.swift tests/LoopbackRecoveryRegression.swift
 
 if command -v node >/dev/null 2>&1; then

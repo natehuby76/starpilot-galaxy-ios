@@ -16,6 +16,8 @@ struct ConnectionSettingsView: View {
     @ObservedObject private var offload = DetectorOffloadService.shared
     @ObservedObject private var detectorModels = DetectorModelStore.shared
     @State private var showDetectorModels = false
+    @ObservedObject private var commaUpdate = PhoneUpdateService.shared
+    @State private var showCommaUpdate = false
     @AppStorage("galaxy.app.offloadHostOverride") private var offloadHostOverride = ""
     @AppStorage(ShareGroup.sentryPreviewCameraKey, store: UserDefaults(suiteName: ShareGroup.id))
     private var sentryPreviewCamera = ShareGroup.SentryPreviewCamera.wide
@@ -344,6 +346,8 @@ struct ConnectionSettingsView: View {
                 row("play.rectangle.fill", title: "View StarPort", subtitle: "Watch the comma display on your phone while parked") {
                     Button("View") { model.showPhoneLiveView = true }.accessibilityIdentifier("phone-live-view")
                 }.padding(14).background(panel, in: RoundedRectangle(cornerRadius: 16))
+                commaUpdateRows
+                starPortLogsRow
             }
             row("network", title: "Galaxy tunnel", subtitle: model.tunnel.credential == nil ? "Not set up" : model.tunnel.status) {
                 Button(model.tunnel.credential == nil ? "Set up" : "Manage") { showTunnel = true }.accessibilityIdentifier("tunnel-setup")
@@ -353,6 +357,67 @@ struct ConnectionSettingsView: View {
             }.tint(accent).padding(.horizontal, 14).padding(.vertical, 7).background(panel, in: RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(accent.opacity(0.16)))
         }
+    }
+
+    private var commaUpdateSubtitle: String {
+        if commaUpdate.phase == .idle { return "Use this iPhone’s data when the comma has no internet" }
+        return commaUpdate.message.isEmpty ? "Working…" : commaUpdate.message
+    }
+
+    private var commaUpdateRows: some View {
+        VStack(spacing: 0) {
+            Button { withAnimation(.snappy) { showCommaUpdate.toggle() } } label: {
+                row("arrow.down.circle", title: "Update comma", subtitle: commaUpdateSubtitle) {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(muted).rotationEffect(.degrees(showCommaUpdate ? 90 : 0))
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("comma-update-row")
+            if showCommaUpdate {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !commaUpdate.installedText.isEmpty { detailLine("Installed", commaUpdate.installedText) }
+                    if commaUpdate.phase == .available || commaUpdate.phase == .installing { detailLine("Update to", commaUpdate.targetText) }
+                    if commaUpdate.busy {
+                        if let percent = commaUpdate.percent { ProgressView(value: percent, total: 100).tint(accent) } else { ProgressView().controlSize(.small) }
+                        Text(commaUpdate.message.isEmpty ? "Working…" : commaUpdate.message).font(.caption2).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
+                    } else if commaUpdate.phase == .failed || commaUpdate.phase == .done || commaUpdate.phase == .upToDate {
+                        Text(commaUpdate.message).font(.caption2).foregroundStyle(commaUpdate.phase == .failed ? Color.red : muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if commaUpdate.cellularMB > 0 { detailLine("Phone data used", String(format: "%.1f MB", commaUpdate.cellularMB)) }
+                    HStack(spacing: 8) {
+                        if commaUpdate.busy {
+                            Button("Stop") { commaUpdate.cancel() }.buttonStyle(.bordered).tint(.red).frame(minHeight: 44)
+                        } else {
+                            Button("Check") { commaUpdate.check() }.buttonStyle(.bordered).disabled(!commaUpdate.canStart).frame(minHeight: 44)
+                                .accessibilityIdentifier("comma-update-check")
+                            if commaUpdate.phase == .available || commaUpdate.phase == .failed && !commaUpdate.targetText.isEmpty {
+                                Button("Download & install") { commaUpdate.install() }.buttonStyle(.borderedProminent).tint(accent)
+                                    .disabled(!commaUpdate.canStart).frame(minHeight: 44).accessibilityIdentifier("comma-update-install")
+                            }
+                            if commaUpdate.canRollback {
+                                Button("Previous version") { commaUpdate.rollback() }.buttonStyle(.bordered).disabled(!commaUpdate.canStart).frame(minHeight: 44)
+                            }
+                        }
+                    }
+                    message("Park the car with the comma offroad. The comma downloads through this iPhone’s cellular data and restarts itself to install. Keep this app open until it reconnects.")
+                }.padding(.horizontal, 13).padding(.bottom, 12).transition(.opacity)
+            }
+        }.background(panel, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var starPortLogsRow: some View {
+        VStack(spacing: 0) {
+            row("doc.zipper", title: "StarPort logs", subtitle: commaUpdate.logsMessage.isEmpty ? "Download the 3D view logs as a zip to share" : commaUpdate.logsMessage) {
+                if commaUpdate.logsBusy {
+                    ProgressView().controlSize(.small).frame(width: 44, height: 44)
+                } else if let file = commaUpdate.logsFile {
+                    HStack(spacing: 4) {
+                        ShareLink(item: file) { Text("Share") }.frame(minHeight: 44).accessibilityIdentifier("starport-logs-share")
+                        Button { commaUpdate.downloadStarPortLogs() } label: { Image(systemName: "arrow.clockwise").frame(width: 36, height: 44) }.accessibilityLabel("Download again")
+                    }.font(.caption)
+                } else {
+                    Button("Download") { commaUpdate.downloadStarPortLogs() }.font(.caption).frame(minHeight: 44).accessibilityIdentifier("starport-logs-download")
+                }
+            }
+        }.padding(.horizontal, 1).background(panel, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var connectionModePanel: some View {

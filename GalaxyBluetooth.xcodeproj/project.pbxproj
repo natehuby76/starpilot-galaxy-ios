@@ -132,6 +132,8 @@ D15C00000000000000000901 = {isa = PBXBuildFile; fileRef = D15C000000000000000009
 		5A4E00000000000000000001 /* SharedDestination.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A4E00000000000000000002 /* SharedDestination.swift */; };
 		5A4E00000000000000000003 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A4E00000000000000000004 /* ShareInbox.swift */; };
 		D0FF00000000000000000001 /* DetectorOffloadService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0FF00000000000000000002 /* DetectorOffloadService.swift */; };
+		D0FF00000000000000000011 /* PhoneUpdateService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0FF00000000000000000012 /* PhoneUpdateService.swift */; };
+		D0FF00000000000000000013 /* UpdateRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0FF00000000000000000014 /* UpdateRelay.swift */; };
 		D0FF00000000000000000003 /* StarPilotDetector.mlpackage in Resources */ = {isa = PBXBuildFile; fileRef = D0FF00000000000000000004 /* StarPilotDetector.mlpackage */; };
 /* End PBXBuildFile section */
 
@@ -201,6 +203,8 @@ D15C00000000000000000902 = {isa = PBXFileReference; lastKnownFileType = sourceco
 		D15C00000000000000000032 /* SentryPush.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentryPush.swift; sourceTree = "<group>"; };
 		D15C000000000000000000C2 /* CrashCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashCapture.swift; sourceTree = "<group>"; };
 		D0FF00000000000000000002 /* DetectorOffloadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetectorOffloadService.swift; sourceTree = "<group>"; };
+		D0FF00000000000000000012 /* PhoneUpdateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneUpdateService.swift; sourceTree = "<group>"; };
+		D0FF00000000000000000014 /* UpdateRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateRelay.swift; sourceTree = "<group>"; };
 		D0FF00000000000000000004 /* StarPilotDetector.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = StarPilotDetector.mlpackage; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -239,6 +243,8 @@ AB3400000000000000000005 = {isa = PBXBuildFile; productRef = AB34000000000000000
 				D92135C445C249E6A5DC0012 /* PrivacyInfo.xcprivacy */,
 				D15C00000000000000000002 /* LANDiscovery.swift */,
 				D0FF00000000000000000002 /* DetectorOffloadService.swift */,
+				D0FF00000000000000000012 /* PhoneUpdateService.swift */,
+				D0FF00000000000000000014 /* UpdateRelay.swift */,
 				D0FF00000000000000000004 /* StarPilotDetector.mlpackage */,
 				D15C00000000000000000014 /* AudioPairingSheet.swift */,
 				D15C00000000000000000012 /* AudioPairing.swift */,
@@ -402,6 +408,8 @@ CE9020010000000000000001,
 			files = (
 				D15C00000000000000000001 /* LANDiscovery.swift in Sources */,
 				D0FF00000000000000000001 /* DetectorOffloadService.swift in Sources */,
+				D0FF00000000000000000011 /* PhoneUpdateService.swift in Sources */,
+				D0FF00000000000000000013 /* UpdateRelay.swift in Sources */,
 				D15C00000000000000000013 /* AudioPairingSheet.swift in Sources */,
 				D15C00000000000000000011 /* AudioPairing.swift in Sources */,
 				D15C00000000000000000019 /* NotificationSharingSheet.swift in Sources */,
