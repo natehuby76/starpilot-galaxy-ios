@@ -814,18 +814,33 @@ struct ConnectionSettingsView: View {
                     Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
                     toggleRow("cpu", title: "Detector offload (beta)", subtitle: "Run the comma object detector on this iPhone. Display only", isOn: $detectorOffload)
                     if detectorOffload {
-                        VStack(alignment: .leading, spacing: 3) {
-                            if offload.backgrounded { Text("App is in the background. iOS may pause detection until you reopen it").font(.caption2.weight(.semibold)).foregroundStyle(.orange) }
-                            Text(offload.status).font(.caption2.monospaced()).foregroundStyle(muted)
-                            Text(offload.addresses.isEmpty ? "No network address" : offload.addresses).font(.caption2.monospaced()).textSelection(.enabled)
-                            Text(offload.announced.isEmpty ? "Announcing to comma" : offload.announced).font(.caption2).foregroundStyle(muted)
-                            Text("Comma and phone need the same Wi-Fi").font(.caption2).foregroundStyle(muted)
-                            Text("Model: \(offload.modelName)").font(.caption2.monospaced())
-                            if !detectorModels.status.isEmpty { Text(detectorModels.status).font(.caption2).foregroundStyle(muted) }
-                            Button("Choose detector model…") { showDetectorModels = true }.font(.caption2.weight(.semibold))
-                            TextField("Announce address override (ip or ip:port)", text: $offloadHostOverride)
-                                .font(.caption2.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.numbersAndPunctuation)
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 13).padding(.vertical, 6).onAppear { offload.refreshAddresses() }.sheet(isPresented: $showDetectorModels) { DetectorModelPickerView() }
+                        Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
+                        row("waveform.path.ecg", title: "Offload status", subtitle: offloadSubtitle) { offloadPill }
+                        Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
+                        Button { showDetectorModels = true } label: {
+                            row("square.stack.3d.up", title: "Detector model", subtitle: offload.modelName + (detectorModels.status.isEmpty ? "" : " · " + detectorModels.status)) {
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(muted)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
+                        DisclosureGroup {
+                            VStack(alignment: .leading, spacing: 8) {
+                                detailLine("Phone address", offload.addresses.isEmpty ? "None" : offload.addresses)
+                                detailLine("Comma link", offload.announced.isEmpty ? "Announcing…" : offload.announced)
+                                detailLine("Counters", offload.status)
+                                TextField("Announce address override (ip or ip:port)", text: $offloadHostOverride)
+                                    .font(.footnote).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.numbersAndPunctuation)
+                                    .padding(.horizontal, 10).padding(.vertical, 8).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                                Text("The comma and this iPhone need the same Wi-Fi.").font(.caption2).foregroundStyle(muted)
+                            }.padding(.top, 6)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "slider.horizontal.3").foregroundStyle(accent).frame(width: rowIconWidth)
+                                Text("Details").font(.footnote.weight(.medium))
+                            }
+                        }.tint(muted).padding(.horizontal, 13).padding(.vertical, 8)
+                            .onAppear { offload.refreshAddresses() }
+                            .sheet(isPresented: $showDetectorModels) { DetectorModelPickerView() }
                     }
 
                 }
@@ -928,6 +943,33 @@ struct ConnectionSettingsView: View {
             else { Text("Set up") }
         }.font(.caption).frame(minHeight: 44)
             .accessibilityLabel(done ? "\(label) is set up" : "Set up \(label)")
+    }
+    private var offloadSubtitle: String {
+        offload.backgrounded ? "App is in the background. iOS may pause detection" : "Same Wi-Fi as the comma. Display only"
+    }
+    private func detectorOffloadState() -> (String, Color) {
+        if offload.backgrounded { return ("Backgrounded", .orange) }
+        if offload.announced.hasPrefix("comma refused") { return ("Comma refused", .red) }
+        if offload.announced.hasPrefix("comma has") {
+            if let last = offload.lastReply, Date().timeIntervalSince(last) < 3 { return ("Answering · " + String(format: "%.0f ms", offload.avgMs), .green) }
+            return ("Connected · waiting", .yellow)
+        }
+        return (offload.announced.isEmpty ? "Starting" : "Waiting for comma", .orange)
+    }
+    private var offloadPill: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let state = detectorOffloadState()
+            HStack(spacing: 5) {
+                Circle().fill(state.1).frame(width: 7, height: 7)
+                Text(state.0).font(.caption2.weight(.semibold)).lineLimit(1)
+            }.padding(.horizontal, 9).padding(.vertical, 4).background(state.1.opacity(0.16), in: Capsule())
+        }
+    }
+    private func detailLine(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2.weight(.semibold)).foregroundStyle(muted)
+            Text(value).font(.caption2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
     }
     private func toggleRow(_ symbol: String, title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
         row(symbol, title: title, subtitle: subtitle) {

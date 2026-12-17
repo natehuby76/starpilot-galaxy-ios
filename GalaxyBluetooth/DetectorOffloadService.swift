@@ -282,6 +282,9 @@ final class DetectorOffloadService: ObservableObject {
     @Published var addresses = ""
     @Published var announced = ""
     @Published var backgrounded = false
+    @Published var avgMs = 0.0
+    @Published var replies = 0
+    @Published var lastReply: Date?
     weak var transport: PreferredTransport?
     private var announceTask: Task<Void, Never>?
     private var announcedHost = ""
@@ -442,6 +445,8 @@ final class DetectorOffloadService: ObservableObject {
         reply(out, from)
         doneSeq = seq
         frames += 1; totalMs += ms
+        let avg = totalMs / Double(frames), count = frames
+        DispatchQueue.main.async { self.avgMs = avg; self.replies = count; self.lastReply = Date() }
         if frames % 15 == 0 { report() }
     }
 
