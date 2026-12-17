@@ -3,6 +3,7 @@ import Network
 import CoreML
 import ImageIO
 import UIKit
+import SwiftUI
 import CryptoKit
 
 let magic: [UInt8] = [0x53, 0x50, 0x4F, 0x31]
@@ -11,7 +12,14 @@ let scoreLogit: Float = -0.62
 let maxRows = 40
 
 struct DetectorModelFile: Codable { let path: String; let sha256: String; let size: Int; let url: String }
-struct DetectorModelEntry: Codable, Identifiable { let id: String; let name: String; let version: String; let files: [DetectorModelFile] }
+struct DetectorModelEntry: Codable, Identifiable {
+    let id: String; let name: String; let version: String; let files: [DetectorModelFile]
+    var description: String? = nil
+    var recommended: Bool? = nil
+    var scores: [String: Double]? = nil
+    var released: String? = nil
+    var sizeBytes: Int { files.reduce(0) { $0 + $1.size } }
+}
 struct DetectorCatalog: Codable { let manifest_version: Int; let models: [DetectorModelEntry] }
 
 final class DetectorModelStore: ObservableObject {
@@ -23,6 +31,8 @@ final class DetectorModelStore: ObservableObject {
     @Published var entries: [DetectorModelEntry] = []
     @Published var status = ""
     @Published var busy = false
+    @Published var activeID: String?
+    @Published var progress = 0.0
     @Published var selected = UserDefaults.standard.string(forKey: DetectorModelStore.selectionKey) ?? DetectorModelStore.bundledID
 
     private static let root: URL = {
@@ -89,14 +99,25 @@ final class DetectorModelStore: ObservableObject {
     }
 
     func use(_ entry: DetectorModelEntry?) async {
-        guard let entry else { select(Self.bundledID); return }
-        if !isInstalled(entry) {
-            await MainActor.run { busy = true }
-            let ok = await install(entry)
-            await MainActor.run { busy = false }
-            guard ok else { return }
-        }
+        guard let entry else { select(Self.bundledID); await say("Using the bundled model"); return }
+        guard isInstalled(entry) else { return }
         select(entry.id)
+        await say("Using \(entry.name)")
+    }
+
+    func download(_ entry: DetectorModelEntry) async {
+        guard !busy else { return }
+        await MainActor.run { busy = true; activeID = entry.id; progress = 0 }
+        let ok = await install(entry)
+        await MainActor.run { busy = false; activeID = nil; progress = 0 }
+        if ok { select(entry.id) }
+    }
+
+    func delete(_ entry: DetectorModelEntry) async {
+        try? FileManager.default.removeItem(at: Self.compiledURL(entry))
+        if UserDefaults.standard.string(forKey: Self.selectionKey) == entry.id { select(Self.bundledID) }
+        await say("Deleted \(entry.name)")
+        await MainActor.run { objectWillChange.send() }
     }
 
     private func select(_ id: String) {
@@ -104,24 +125,48 @@ final class DetectorModelStore: ObservableObject {
         DispatchQueue.main.async { self.selected = id; DetectorOffloadService.shared.reloadModel() }
     }
 
+    private final class Watch { var token: NSKeyValueObservation? }
+
+    private func fetch(_ url: URL, _ onFraction: @escaping (Double) -> Void) async throws -> (URL, URLResponse) {
+        try await withCheckedThrowingContinuation { cont in
+            let watch = Watch()
+            let task = URLSession.shared.downloadTask(with: url) { temp, response, error in
+                watch.token?.invalidate()
+                if let error { cont.resume(throwing: error); return }
+                guard let temp, let response else { cont.resume(throwing: URLError(.badServerResponse)); return }
+                let keep = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                do { try FileManager.default.moveItem(at: temp, to: keep); cont.resume(returning: (keep, response)) } catch { cont.resume(throwing: error) }
+            }
+            watch.token = task.progress.observe(\.fractionCompleted) { p, _ in onFraction(p.fractionCompleted) }
+            task.resume()
+        }
+    }
+
     private func install(_ entry: DetectorModelEntry) async -> Bool {
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("detector-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: work) }
+        let total = Double(max(entry.sizeBytes, 1))
+        var done = 0.0
         do {
             let package = work.appendingPathComponent("model.mlpackage", isDirectory: true)
             try fm.createDirectory(at: package, withIntermediateDirectories: true)
-            for (index, file) in entry.files.enumerated() {
-                await say("Downloading \(entry.name) \(index + 1)/\(entry.files.count)")
-                let (temp, response) = try await URLSession.shared.download(from: URL(string: file.url)!)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else { await say("Download failed for \(file.path)"); return false }
+            for file in entry.files {
+                await say("Downloading \(entry.name)")
+                let base = done
+                let (temp, response) = try await fetch(URL(string: file.url)!) { fraction in
+                    DispatchQueue.main.async { self.progress = (base + fraction * Double(file.size)) / total }
+                }
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { try? fm.removeItem(at: temp); await say("Download failed for \(file.path)"); return false }
                 let size = (try fm.attributesOfItem(atPath: temp.path)[.size] as? Int) ?? -1
                 guard size == file.size, try Self.sha256(of: temp) == file.sha256.lowercased() else { try? fm.removeItem(at: temp); await say("Download failed verification: \(file.path)"); return false }
                 let dest = package.appendingPathComponent(file.path)
                 try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try fm.moveItem(at: temp, to: dest)
+                done += Double(file.size)
             }
-            await say("Compiling \(entry.name)")
+            await say("Compiling \(entry.name) for this iPhone")
+            await MainActor.run { progress = 1 }
             let compiled = try await MLModel.compileModel(at: package)
             let final = Self.compiledURL(entry)
             try? fm.removeItem(at: final)
@@ -129,6 +174,98 @@ final class DetectorModelStore: ObservableObject {
             await say("\(entry.name) ready")
             return true
         } catch { await say("Install failed: \(error.localizedDescription)"); return false }
+    }
+}
+
+struct DetectorModelPickerView: View {
+    @ObservedObject private var store = DetectorModelStore.shared
+    @ObservedObject private var offload = DetectorOffloadService.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete: DetectorModelEntry?
+
+    private func mb(_ bytes: Int) -> String { String(format: "%.0f MB", Double(bytes) / 1_048_576) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(store.status.isEmpty ? "Pull down to check for new models" : store.status)
+                        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)], spacing: 12) {
+                        bundledCard
+                        ForEach(store.entries) { entry in card(entry) }
+                    }
+                }.padding(16)
+            }
+            .refreshable { await store.refresh() }
+            .navigationTitle("Detector models")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .task { await store.refresh() }
+            .confirmationDialog("Delete this model from the iPhone?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
+                Button("Delete", role: .destructive) { if let entry = confirmDelete { Task { await store.delete(entry) } } }
+            } message: { Text("You can download it again later. The app falls back to the bundled model.") }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func badge(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.caption2.weight(.bold)).padding(.horizontal, 8).padding(.vertical, 3)
+            .background(color.opacity(0.22), in: Capsule()).foregroundStyle(color)
+    }
+
+    private func chip(_ text: String) -> some View {
+        Text(text).font(.caption.monospacedDigit()).padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private var bundledCard: some View {
+        let active = store.selected == DetectorModelStore.bundledID
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text("Lookout Big").font(.headline)
+                badge("Bundled", .gray)
+                if active { badge("Active", .green) }
+                Spacer(minLength: 0)
+            }
+            Text("Ships inside the app. Always available, and the fallback if a download fails.").font(.footnote).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            if !active { Button("Use") { Task { await store.use(nil) } }.buttonStyle(.borderedProminent).disabled(store.busy) }
+        }.padding(14).frame(maxWidth: .infinity, minHeight: 130, alignment: .topLeading)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(active ? Color.green.opacity(0.7) : Color.white.opacity(0.1), lineWidth: active ? 2 : 1))
+    }
+
+    private func card(_ entry: DetectorModelEntry) -> some View {
+        let installed = store.isInstalled(entry)
+        let active = store.selected == entry.id && installed
+        let working = store.activeID == entry.id
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text(entry.name).font(.headline)
+                if entry.recommended == true { badge("Recommended", .purple) }
+                if installed { badge("Downloaded", .blue) }
+                if active { badge("Active", .green) }
+                Spacer(minLength: 0)
+            }
+            if let text = entry.description, !text.isEmpty { Text(text).font(.footnote).foregroundStyle(.secondary) }
+            HStack(spacing: 6) {
+                chip(mb(entry.sizeBytes)); chip("v" + entry.version)
+                ForEach((entry.scores ?? [:]).sorted { $0.key < $1.key }, id: \.key) { chip("\($0.key) \(String(format: "%.2f", $0.value))") }
+            }
+            Spacer(minLength: 0)
+            if working {
+                ProgressView(value: store.progress).tint(.purple)
+            } else {
+                HStack(spacing: 10) {
+                    if !installed { Button("Download") { Task { await store.download(entry) } }.buttonStyle(.borderedProminent).disabled(store.busy) }
+                    else if !active { Button("Use") { Task { await store.use(entry) } }.buttonStyle(.borderedProminent).disabled(store.busy) }
+                    if installed { Button("Delete", role: .destructive) { confirmDelete = entry }.buttonStyle(.bordered).disabled(store.busy) }
+                }
+            }
+        }.padding(14).frame(maxWidth: .infinity, minHeight: 130, alignment: .topLeading)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(active ? Color.green.opacity(0.7) : Color.white.opacity(0.1), lineWidth: active ? 2 : 1))
     }
 }
 
