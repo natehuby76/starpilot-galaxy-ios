@@ -3,11 +3,134 @@ import Network
 import CoreML
 import ImageIO
 import UIKit
+import CryptoKit
 
 let magic: [UInt8] = [0x53, 0x50, 0x4F, 0x31]
 let partSize = 1200
 let scoreLogit: Float = -0.62
 let maxRows = 120
+
+struct DetectorModelFile: Codable { let path: String; let sha256: String; let size: Int; let url: String }
+struct DetectorModelEntry: Codable, Identifiable { let id: String; let name: String; let version: String; let files: [DetectorModelFile] }
+struct DetectorCatalog: Codable { let manifest_version: Int; let models: [DetectorModelEntry] }
+
+final class DetectorModelStore: ObservableObject {
+    static let shared = DetectorModelStore()
+    static let catalogURL = URL(string: "https://huggingface.co/Natehuby76/starpilot-render-detector/resolve/main/coreml/detector_models_v1.json")!
+    static let selectionKey = "galaxy.app.detectorModel"
+    static let bundledID = "bundled"
+    static let bundledName = "Lookout Big (bundled)"
+    @Published var entries: [DetectorModelEntry] = []
+    @Published var status = ""
+    @Published var busy = false
+    @Published var selected = UserDefaults.standard.string(forKey: DetectorModelStore.selectionKey) ?? DetectorModelStore.bundledID
+
+    private static let root: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("DetectorModels", isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base
+    }()
+    private static var catalogCache: URL { root.appendingPathComponent("catalog.json") }
+
+    private init() {
+        if let data = try? Data(contentsOf: Self.catalogCache), let catalog = Self.validate(data) { entries = catalog.models }
+    }
+
+    static func safeID(_ value: String) -> Bool { !value.isEmpty && value.count <= 64 && value.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." } && !value.hasPrefix(".") }
+    static func safePath(_ value: String) -> Bool {
+        let parts = value.split(separator: "/", omittingEmptySubsequences: false)
+        return !value.isEmpty && !value.hasPrefix("/") && parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    static func validate(_ data: Data) -> DetectorCatalog? {
+        guard data.count < 1_000_000, let catalog = try? JSONDecoder().decode(DetectorCatalog.self, from: data), catalog.manifest_version == 1 else { return nil }
+        let models = catalog.models.filter { entry in
+            safeID(entry.id) && safeID(entry.version) && entry.id != bundledID && !entry.files.isEmpty && entry.files.count <= 16
+                && entry.files.allSatisfy { f in
+                    safePath(f.path) && f.size > 0 && f.size < 400_000_000 && f.sha256.count == 64 && f.sha256.allSatisfy(\.isHexDigit)
+                        && URL(string: f.url).map { $0.scheme == "https" && $0.host == "huggingface.co" } == true
+                }
+        }
+        return DetectorCatalog(manifest_version: 1, models: models)
+    }
+
+    private static func compiledURL(_ entry: DetectorModelEntry) -> URL { root.appendingPathComponent("\(entry.id)-\(entry.version).mlmodelc", isDirectory: true) }
+    func isInstalled(_ entry: DetectorModelEntry) -> Bool { FileManager.default.fileExists(atPath: Self.compiledURL(entry).path) }
+
+    static func selectedModel() -> (url: URL, name: String) {
+        let bundled = (Bundle.main.url(forResource: "StarPilotDetector", withExtension: "mlmodelc")!, bundledName)
+        let id = UserDefaults.standard.string(forKey: selectionKey) ?? bundledID
+        guard id != bundledID, let data = try? Data(contentsOf: catalogCache), let catalog = validate(data),
+              let entry = catalog.models.first(where: { $0.id == id }), FileManager.default.fileExists(atPath: compiledURL(entry).path) else { return bundled }
+        return (compiledURL(entry), entry.name)
+    }
+
+    private func say(_ text: String) async { await MainActor.run { status = text } }
+
+    func refresh() async {
+        do {
+            var request = URLRequest(url: Self.catalogURL, timeoutInterval: 15)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            if http.statusCode == 404 { await say("No model catalog published yet"); return }
+            guard http.statusCode == 200, let catalog = Self.validate(data) else { await say("Model catalog unreadable (HTTP \(http.statusCode))"); return }
+            try data.write(to: Self.catalogCache, options: .atomic)
+            await MainActor.run { entries = catalog.models; status = catalog.models.isEmpty ? "Catalog has no models" : "\(catalog.models.count) model(s) available" }
+        } catch { await say("Model catalog offline") }
+    }
+
+    private static func sha256(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    func use(_ entry: DetectorModelEntry?) async {
+        guard let entry else { select(Self.bundledID); return }
+        if !isInstalled(entry) {
+            await MainActor.run { busy = true }
+            let ok = await install(entry)
+            await MainActor.run { busy = false }
+            guard ok else { return }
+        }
+        select(entry.id)
+    }
+
+    private func select(_ id: String) {
+        UserDefaults.standard.set(id, forKey: Self.selectionKey)
+        DispatchQueue.main.async { self.selected = id; DetectorOffloadService.shared.reloadModel() }
+    }
+
+    private func install(_ entry: DetectorModelEntry) async -> Bool {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("detector-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: work) }
+        do {
+            let package = work.appendingPathComponent("model.mlpackage", isDirectory: true)
+            try fm.createDirectory(at: package, withIntermediateDirectories: true)
+            for (index, file) in entry.files.enumerated() {
+                await say("Downloading \(entry.name) \(index + 1)/\(entry.files.count)")
+                let (temp, response) = try await URLSession.shared.download(from: URL(string: file.url)!)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { await say("Download failed for \(file.path)"); return false }
+                let size = (try fm.attributesOfItem(atPath: temp.path)[.size] as? Int) ?? -1
+                guard size == file.size, try Self.sha256(of: temp) == file.sha256.lowercased() else { try? fm.removeItem(at: temp); await say("Download failed verification: \(file.path)"); return false }
+                let dest = package.appendingPathComponent(file.path)
+                try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: temp, to: dest)
+            }
+            await say("Compiling \(entry.name)")
+            let compiled = try await MLModel.compileModel(at: package)
+            let final = Self.compiledURL(entry)
+            try? fm.removeItem(at: final)
+            try fm.moveItem(at: compiled, to: final)
+            await say("\(entry.name) ready")
+            return true
+        } catch { await say("Install failed: \(error.localizedDescription)"); return false }
+    }
+}
 
 final class DetectorOffloadService: ObservableObject {
     static let shared = DetectorOffloadService()
@@ -37,6 +160,29 @@ final class DetectorOffloadService: ObservableObject {
         if UserDefaults.standard.bool(forKey: AppPreference.detectorOffload) { start() } else { stop() }
     }
 
+    @Published var modelName = DetectorModelStore.bundledName
+
+    private func loadModel() -> Bool {
+        let cfg = MLModelConfiguration()
+        cfg.computeUnits = .cpuAndNeuralEngine
+        let pick = DetectorModelStore.selectedModel()
+        do {
+            model = try MLModel(contentsOf: pick.url, configuration: cfg)
+            DispatchQueue.main.async { self.modelName = pick.name }
+            return true
+        } catch {
+            if let url = Bundle.main.url(forResource: "StarPilotDetector", withExtension: "mlmodelc"), let fallback = try? MLModel(contentsOf: url, configuration: cfg) {
+                model = fallback
+                DispatchQueue.main.async { self.modelName = DetectorModelStore.bundledName + " (fallback)" }
+                return true
+            }
+            status = "model error \(error)"; started = false
+            return false
+        }
+    }
+
+    func reloadModel() { if started { _ = loadModel() } }
+
     func refreshAddresses() { addresses = localAddresses().joined(separator: "\n") }
 
     func stop() {
@@ -56,7 +202,9 @@ final class DetectorOffloadService: ObservableObject {
     }
 
     @MainActor private func announce() async {
-        guard let host = localAddresses().first(where: { $0.hasPrefix("en0 ") }).map({ String($0.dropFirst(4)) + ":5601" }) else {
+        let typed = (UserDefaults.standard.string(forKey: "galaxy.app.offloadHostOverride") ?? "").trimmingCharacters(in: .whitespaces)
+        let manual = !typed.isEmpty && typed.allSatisfy { $0.isNumber || $0 == "." || $0 == ":" } ? (typed.contains(":") ? typed : typed + ":5601") : nil
+        guard let host = manual ?? localAddresses().first(where: { $0.hasPrefix("en0 ") }).map({ String($0.dropFirst(4)) + ":5601" }) else {
             announced = "no Wi-Fi address"; announcedHost = ""; return
         }
         if host == announcedHost, Date().timeIntervalSince(lastAnnounce) < 30 { return }
@@ -69,12 +217,7 @@ final class DetectorOffloadService: ObservableObject {
         guard !started else { return }
         started = true
         addresses = localAddresses().joined(separator: "\n")
-        do {
-            let url = Bundle.main.url(forResource: "StarPilotDetector", withExtension: "mlmodelc")!
-            let cfg = MLModelConfiguration()
-            cfg.computeUnits = .cpuAndNeuralEngine
-            model = try MLModel(contentsOf: url, configuration: cfg)
-        } catch { status = "model error \(error)"; return }
+        guard loadModel() else { return }
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))

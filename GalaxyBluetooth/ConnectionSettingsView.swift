@@ -14,6 +14,8 @@ struct ConnectionSettingsView: View {
     @ObservedObject var audio: AudioPairing
     @ObservedObject private var sentry = SentryPush.shared
     @ObservedObject private var offload = DetectorOffloadService.shared
+    @ObservedObject private var detectorModels = DetectorModelStore.shared
+    @AppStorage("galaxy.app.offloadHostOverride") private var offloadHostOverride = ""
     @AppStorage(ShareGroup.sentryPreviewCameraKey, store: UserDefaults(suiteName: ShareGroup.id))
     private var sentryPreviewCamera = ShareGroup.SentryPreviewCamera.wide
     @ObservedObject private var tunnel: TunnelTransport
@@ -816,7 +818,20 @@ struct ConnectionSettingsView: View {
                             Text(offload.addresses.isEmpty ? "No network address" : offload.addresses).font(.caption2.monospaced()).textSelection(.enabled)
                             Text(offload.announced.isEmpty ? "Announcing to comma" : offload.announced).font(.caption2).foregroundStyle(muted)
                             Text("Comma and phone need the same Wi-Fi").font(.caption2).foregroundStyle(muted)
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 13).padding(.vertical, 6).onAppear { offload.refreshAddresses() }
+                            Text("Model: \(offload.modelName)").font(.caption2.monospaced())
+                            if !detectorModels.status.isEmpty { Text(detectorModels.status).font(.caption2).foregroundStyle(muted) }
+                            HStack(spacing: 10) {
+                                Menu("Choose model") {
+                                    Button("Bundled") { Task { await detectorModels.use(nil) } }
+                                    ForEach(detectorModels.entries) { entry in
+                                        Button(entry.name + (detectorModels.isInstalled(entry) ? "" : " (download)")) { Task { await detectorModels.use(entry) } }
+                                    }
+                                }.disabled(detectorModels.busy)
+                                Button("Refresh models") { Task { await detectorModels.refresh() } }.disabled(detectorModels.busy)
+                            }.font(.caption2.weight(.semibold))
+                            TextField("Announce address override (ip or ip:port)", text: $offloadHostOverride)
+                                .font(.caption2.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.numbersAndPunctuation)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 13).padding(.vertical, 6).onAppear { offload.refreshAddresses(); Task { await detectorModels.refresh() } }
                     }
 
                 }
