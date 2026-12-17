@@ -517,6 +517,7 @@ final class AppModel: ObservableObject {
         let assets = GalaxyAssetStore()
         self.bluetooth = bluetooth; self.lan = lan; self.tunnel = tunnel; self.transport = transport; self.assets = assets
         SentryPush.shared.transport = transport
+        DetectorOffloadService.shared.transport = transport
         lan.bind(to: UserDefaults.standard.string(forKey: "galaxy.comma.identity"))
         if let credential = TunnelKeyStore.load() { try? tunnel.configure(credential) }
         tunnel.expectedDeviceID = lan.expectedDeviceID

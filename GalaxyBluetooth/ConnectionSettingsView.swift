@@ -814,7 +814,8 @@ struct ConnectionSettingsView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(offload.status).font(.caption2.monospaced()).foregroundStyle(muted)
                             Text(offload.addresses.isEmpty ? "No network address" : offload.addresses).font(.caption2.monospaced()).textSelection(.enabled)
-                            Text("Set PhoneOffloadHost on the comma to the en0 address. Same Wi-Fi as the comma").font(.caption2).foregroundStyle(muted)
+                            Text(offload.announced.isEmpty ? "Announcing to comma" : offload.announced).font(.caption2).foregroundStyle(muted)
+                            Text("Comma and phone need the same Wi-Fi").font(.caption2).foregroundStyle(muted)
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 13).padding(.vertical, 6).onAppear { offload.refreshAddresses() }
                     }
 

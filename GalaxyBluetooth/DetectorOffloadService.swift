@@ -18,6 +18,11 @@ final class DetectorOffloadService: ObservableObject {
     }
     @Published var status = "starting"
     @Published var addresses = ""
+    @Published var announced = ""
+    weak var transport: PreferredTransport?
+    private var announceTask: Task<Void, Never>?
+    private var announcedHost = ""
+    private var lastAnnounce = Date.distantPast
     private var model: MLModel?
     private var current: UInt32 = 0
     private var parts: [Int: Data] = [:]
@@ -39,6 +44,25 @@ final class DetectorOffloadService: ObservableObject {
         started = false
         if sock >= 0 { close(sock); sock = -1 }
         status = "off"
+        announceTask?.cancel(); announceTask = nil
+        announcedHost = ""; lastAnnounce = .distantPast
+        announced = ""
+        Task { @MainActor in await self.post(["enabled": false]) }
+    }
+
+    @MainActor private func post(_ fields: [String: Any]) async -> Int? {
+        guard let transport, transport.connected, let body = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
+        return try? await transport.request(path: "/api/companion/offload", method: "POST", headers: ["Content-Type": "application/json"], body: body).status
+    }
+
+    @MainActor private func announce() async {
+        guard let host = localAddresses().first(where: { $0.hasPrefix("en0 ") }).map({ String($0.dropFirst(4)) + ":5601" }) else {
+            announced = "no Wi-Fi address"; announcedHost = ""; return
+        }
+        if host == announcedHost, Date().timeIntervalSince(lastAnnounce) < 30 { return }
+        guard let code = await post(["enabled": true, "host": host]) else { announced = "waiting for comma"; return }
+        if code == 200 { announcedHost = host; lastAnnounce = Date(); announced = "comma has \(host)" }
+        else { announced = "comma refused: HTTP \(code)" }
     }
 
     func start() {
@@ -67,6 +91,12 @@ final class DetectorOffloadService: ObservableObject {
         guard rc == 0 else { status = "bind failed \(errno)"; return }
         status = "listening on 5601"
         sock = fd
+        announceTask = Task { @MainActor in
+            while !Task.isCancelled {
+                await self.announce()
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
         Thread.detachNewThread { [weak self] in self?.loop(fd) }
     }
 
