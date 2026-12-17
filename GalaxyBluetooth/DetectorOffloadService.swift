@@ -154,7 +154,7 @@ final class DetectorOffloadService: ObservableObject {
     private var firstArrival = Date()
     private var frames = 0
     private var totalMs = 0.0
-    private var rx = 0, bad = 0, inferFail = 0, sendErr = 0, sent = 0, firstErr = ""
+    private var rx = 0, bad = 0, inferFail = 0, sendErr = 0, sent = 0, dropped = 0, firstErr = ""
 
     func applyPreference() {
         if UserDefaults.standard.bool(forKey: AppPreference.detectorOffload) { start() } else { stop() }
@@ -266,7 +266,7 @@ final class DetectorOffloadService: ObservableObject {
     }
 
     private func report() {
-        let m = "rx \(rx) bad \(bad) inferFail \(inferFail) sent \(sent) sendErr \(sendErr) frames \(frames) avg \(String(format: "%.1f", frames > 0 ? totalMs / Double(frames) : 0)) ms dec/pack/pred/rows \(String(format: "%.1f/%.1f/%.1f/%.1f", frames > 0 ? tDec * 1000 / Double(frames) : 0, frames > 0 ? tPack * 1000 / Double(frames) : 0, frames > 0 ? tPred * 1000 / Double(frames) : 0, frames > 0 ? tRows * 1000 / Double(frames) : 0)) \(firstErr)"
+        let m = "rx \(rx) bad \(bad) inferFail \(inferFail) sent \(sent) sendErr \(sendErr) drop \(dropped) frames \(frames) avg \(String(format: "%.1f", frames > 0 ? totalMs / Double(frames) : 0)) ms dec/pack/pred/rows \(String(format: "%.1f/%.1f/%.1f/%.1f", frames > 0 ? tDec * 1000 / Double(frames) : 0, frames > 0 ? tPack * 1000 / Double(frames) : 0, frames > 0 ? tPred * 1000 / Double(frames) : 0, frames > 0 ? tRows * 1000 / Double(frames) : 0)) \(firstErr)"
         DispatchQueue.main.async { self.status = m }
     }
 
@@ -285,6 +285,7 @@ final class DetectorOffloadService: ObservableObject {
         var blob = Data()
         for i in 0..<partCount { guard let p = parts[i] else { return }; blob.append(p) }
         parts = [:]
+        if Date().timeIntervalSince(firstArrival) > 0.14 { dropped += 1; return }
         let t0 = Date()
         guard let rows = infer(blob) else { inferFail += 1; firstErr = "infer failed blob \(blob.count)"; report(); return }
         let ms = Date().timeIntervalSince(t0) * 1000
