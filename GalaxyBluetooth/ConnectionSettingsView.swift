@@ -817,11 +817,14 @@ struct ConnectionSettingsView: View {
                         Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
                         row("waveform.path.ecg", title: "Offload status", subtitle: offloadSubtitle) { offloadPill }
                         Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
-                        Button { showDetectorModels = true } label: {
-                            row("square.stack.3d.up", title: "Detector model", subtitle: offload.modelName + (detectorModels.status.isEmpty ? "" : " · " + detectorModels.status)) {
-                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(muted)
+                        Button { withAnimation(.snappy) { showDetectorModels.toggle() } } label: {
+                            row("square.stack.3d.up", title: "Detector model", subtitle: offload.modelName) {
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(muted).rotationEffect(.degrees(showDetectorModels ? 90 : 0))
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
+                        if showDetectorModels {
+                            DetectorModelList(accent: accent, muted: muted).transition(.opacity)
+                        }
                         Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
                         DisclosureGroup {
                             VStack(alignment: .leading, spacing: 8) {
@@ -840,7 +843,6 @@ struct ConnectionSettingsView: View {
                             }
                         }.tint(muted).padding(.horizontal, 13).padding(.vertical, 8)
                             .onAppear { offload.refreshAddresses() }
-                            .sheet(isPresented: $showDetectorModels) { DetectorModelPickerView() }
                     }
 
                 }

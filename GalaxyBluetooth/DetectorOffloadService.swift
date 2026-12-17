@@ -177,95 +177,84 @@ final class DetectorModelStore: ObservableObject {
     }
 }
 
-struct DetectorModelPickerView: View {
+struct DetectorModelList: View {
+    let accent: Color
+    let muted: Color
     @ObservedObject private var store = DetectorModelStore.shared
-    @ObservedObject private var offload = DetectorOffloadService.shared
-    @Environment(\.dismiss) private var dismiss
-    @State private var confirmDelete: DetectorModelEntry?
+    @State private var confirming: String?
 
     private func mb(_ bytes: Int) -> String { String(format: "%.0f MB", Double(bytes) / 1_048_576) }
 
+    private func tag(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.system(size: 10, weight: .bold)).padding(.horizontal, 6).padding(.vertical, 2)
+            .background(color.opacity(0.2), in: Capsule()).foregroundStyle(color)
+    }
+
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(store.status.isEmpty ? "Pull down to check for new models" : store.status)
-                        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)], spacing: 12) {
-                        bundledCard
-                        ForEach(store.entries) { entry in card(entry) }
-                    }
-                }.padding(16)
+        VStack(spacing: 0) {
+            line(id: DetectorModelStore.bundledID, name: "Lookout Big", detail: "Ships with the app. Fallback if a download fails.", tags: [("Bundled", .gray)], installed: true, entry: nil)
+            ForEach(store.entries) { entry in
+                Divider().overlay(accent.opacity(0.12)).padding(.leading, 13)
+                line(id: entry.id, name: entry.name, detail: detail(entry), tags: tags(entry), installed: store.isInstalled(entry), entry: entry)
             }
-            .refreshable { await store.refresh() }
-            .navigationTitle("Detector models")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
-            .task { await store.refresh() }
-            .confirmationDialog("Delete this model from the iPhone?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { if let entry = confirmDelete { Task { await store.delete(entry) } } }
-            } message: { Text("You can download it again later. The app falls back to the bundled model.") }
+            Divider().overlay(accent.opacity(0.12)).padding(.leading, 13)
+            HStack {
+                Text(store.status.isEmpty ? "Model list" : store.status).font(.caption2).foregroundStyle(muted)
+                Spacer()
+                Button("Refresh") { Task { await store.refresh() } }.font(.caption2.weight(.semibold)).tint(accent).disabled(store.busy)
+            }.padding(.horizontal, 13).padding(.vertical, 8)
         }
-        .preferredColorScheme(.dark)
+        .task { await store.refresh() }
     }
 
-    private func badge(_ text: String, _ color: Color) -> some View {
-        Text(text).font(.caption2.weight(.bold)).padding(.horizontal, 8).padding(.vertical, 3)
-            .background(color.opacity(0.22), in: Capsule()).foregroundStyle(color)
+    private func tags(_ entry: DetectorModelEntry) -> [(String, Color)] {
+        var result: [(String, Color)] = []
+        if entry.recommended == true { result.append(("Recommended", accent)) }
+        if store.isInstalled(entry) { result.append(("Downloaded", .blue)) }
+        return result
     }
 
-    private func chip(_ text: String) -> some View {
-        Text(text).font(.caption.monospacedDigit()).padding(.horizontal, 8).padding(.vertical, 3)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+    private func detail(_ entry: DetectorModelEntry) -> String {
+        var parts: [String] = []
+        if let text = entry.description, !text.isEmpty { parts.append(text) }
+        var facts = [mb(entry.sizeBytes), "v" + entry.version]
+        facts += (entry.scores ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \(String(format: "%.2f", $0.value))" }
+        parts.append(facts.joined(separator: " · "))
+        return parts.joined(separator: "\n")
     }
 
-    private var bundledCard: some View {
-        let active = store.selected == DetectorModelStore.bundledID
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Text("Lookout Big").font(.headline)
-                badge("Bundled", .gray)
-                if active { badge("Active", .green) }
-                Spacer(minLength: 0)
-            }
-            Text("Ships inside the app. Always available, and the fallback if a download fails.").font(.footnote).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            if !active { Button("Use") { Task { await store.use(nil) } }.buttonStyle(.borderedProminent).disabled(store.busy) }
-        }.padding(14).frame(maxWidth: .infinity, minHeight: 130, alignment: .topLeading)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(active ? Color.green.opacity(0.7) : Color.white.opacity(0.1), lineWidth: active ? 2 : 1))
-    }
-
-    private func card(_ entry: DetectorModelEntry) -> some View {
-        let installed = store.isInstalled(entry)
-        let active = store.selected == entry.id && installed
-        let working = store.activeID == entry.id
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Text(entry.name).font(.headline)
-                if entry.recommended == true { badge("Recommended", .purple) }
-                if installed { badge("Downloaded", .blue) }
-                if active { badge("Active", .green) }
-                Spacer(minLength: 0)
-            }
-            if let text = entry.description, !text.isEmpty { Text(text).font(.footnote).foregroundStyle(.secondary) }
-            HStack(spacing: 6) {
-                chip(mb(entry.sizeBytes)); chip("v" + entry.version)
-                ForEach((entry.scores ?? [:]).sorted { $0.key < $1.key }, id: \.key) { chip("\($0.key) \(String(format: "%.2f", $0.value))") }
-            }
-            Spacer(minLength: 0)
-            if working {
-                ProgressView(value: store.progress).tint(.purple)
-            } else {
-                HStack(spacing: 10) {
-                    if !installed { Button("Download") { Task { await store.download(entry) } }.buttonStyle(.borderedProminent).disabled(store.busy) }
-                    else if !active { Button("Use") { Task { await store.use(entry) } }.buttonStyle(.borderedProminent).disabled(store.busy) }
-                    if installed { Button("Delete", role: .destructive) { confirmDelete = entry }.buttonStyle(.bordered).disabled(store.busy) }
+    private func line(id: String, name: String, detail: String, tags: [(String, Color)], installed: Bool, entry: DetectorModelEntry?) -> some View {
+        let active = store.selected == id && (entry == nil || installed)
+        let working = store.activeID == id
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(name).font(.footnote.weight(.medium))
+                        ForEach(Array(tags.enumerated()), id: \.offset) { tag($0.element.0, $0.element.1) }
+                    }
+                    Text(detail).font(.caption2).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                if active {
+                    Label("Active", systemImage: "checkmark.circle.fill").font(.caption.weight(.semibold)).foregroundStyle(.green).labelStyle(.titleAndIcon)
+                } else if !working {
+                    if let entry, !installed {
+                        Button("Download") { Task { await store.download(entry) } }.buttonStyle(.bordered).tint(accent).controlSize(.small).disabled(store.busy)
+                    } else {
+                        Button("Use") { Task { await store.use(entry) } }.buttonStyle(.bordered).tint(accent).controlSize(.small).disabled(store.busy)
+                    }
+                }
+                if let entry, installed, !working {
+                    if confirming == id {
+                        Button("Delete?") { confirming = nil; Task { await store.delete(entry) } }.buttonStyle(.bordered).tint(.red).controlSize(.small)
+                    } else {
+                        Button { confirming = id } label: { Image(systemName: "trash") }.buttonStyle(.plain).foregroundStyle(muted).disabled(store.busy)
+                    }
                 }
             }
-        }.padding(14).frame(maxWidth: .infinity, minHeight: 130, alignment: .topLeading)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(active ? Color.green.opacity(0.7) : Color.white.opacity(0.1), lineWidth: active ? 2 : 1))
+            if working { ProgressView(value: store.progress).tint(accent) }
+        }.padding(.horizontal, 13).padding(.vertical, 8)
     }
 }
 
@@ -445,8 +434,8 @@ final class DetectorOffloadService: ObservableObject {
         reply(out, from)
         doneSeq = seq
         frames += 1; totalMs += ms
-        let avg = totalMs / Double(frames), count = frames
-        DispatchQueue.main.async { self.avgMs = avg; self.replies = count; self.lastReply = Date() }
+        let avg = totalMs / Double(frames), done = frames
+        DispatchQueue.main.async { self.avgMs = avg; self.replies = done; self.lastReply = Date() }
         if frames % 15 == 0 { report() }
     }
 
