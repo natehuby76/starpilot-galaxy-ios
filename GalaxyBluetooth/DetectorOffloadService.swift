@@ -9,7 +9,8 @@ import CryptoKit
 let magic: [UInt8] = [0x53, 0x50, 0x4F, 0x31]
 let partSize = 1200
 let scoreLogit: Float = -0.62
-let maxRows = 40
+let maxRows = 120
+let shownClasses = [0, 1, 2, 3, 4, 5, 10, 11]
 
 struct DetectorModelFile: Codable { let path: String; let sha256: String; let size: Int; let url: String }
 struct DetectorModelEntry: Codable, Identifiable {
@@ -495,9 +496,9 @@ final class DetectorOffloadService: ObservableObject {
         var scored = [(Float, Int)]()
         for i in 0..<5040 {
             let base = q + i * 16
-            var m = base[0]
-            for k in 1..<12 { m = max(m, base[k]) }
-            if Float(m) >= scoreLogit { scored.append((Float(m), i)) }
+            var best = 0
+            for k in 1..<12 where base[k] > base[best] { best = k }
+            if shownClasses.contains(best), Float(base[best]) >= scoreLogit { scored.append((Float(base[best]), i)) }
         }
         scored.sort { $0.0 > $1.0 }
         var out = [Data]()
