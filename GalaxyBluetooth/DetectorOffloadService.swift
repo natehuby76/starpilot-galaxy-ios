@@ -388,7 +388,10 @@ final class DetectorOffloadService: ObservableObject {
             let n = withUnsafeMutablePointer(to: &from) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &pkt, pkt.count, 0, $0, &len) } }
             if n < 0 && (errno == EBADF || errno == ENOTSOCK) { break }
             if n <= 0 { continue }
-            handle(Data(pkt[0..<n]), from)
+            // This detached thread has no run loop to drain Core ML temporaries.
+            autoreleasepool {
+                handle(Data(pkt[0..<n]), from)
+            }
         }
     }
 
@@ -465,7 +468,7 @@ final class DetectorOffloadService: ObservableObject {
         let lock = NSLock()
         let jobs: [(Data, Int, Int)] = [(yd, 640, 384), (ud, 320, 192), (vd, 320, 192)]
         DispatchQueue.concurrentPerform(iterations: 3) { k in
-            let r = gray(jobs[k].0, jobs[k].1, jobs[k].2)
+            let r = autoreleasepool { gray(jobs[k].0, jobs[k].1, jobs[k].2) }
             lock.lock(); planes[k] = r; lock.unlock()
         }
         guard let Y = planes[0], let U = planes[1], let V = planes[2], let model else { return nil }

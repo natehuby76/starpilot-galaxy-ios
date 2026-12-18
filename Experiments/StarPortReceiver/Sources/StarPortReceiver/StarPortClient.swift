@@ -2,7 +2,8 @@ import Foundation
 import Network
 
 public final class StarPortClient: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "StarPilot.local-video", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "StarPilot.local-video", qos: .userInteractive,
+                                      autoreleaseFrequency: .workItem)
     private var connection: NWConnection?
     private var session: StarPortSession?
     private var stopped = false

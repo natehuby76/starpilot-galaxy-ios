@@ -75,7 +75,9 @@ private final class PhoneVideoConnection {
         }, video: { [weak self] payload, number, _, consumed in
             Task { @MainActor in
                 guard self?.stopped == false else { consumed(); return }
-                do { try received(payload, number, consumed) } catch { ended(error) }
+                do {
+                    try autoreleasepool { try received(payload, number, consumed) }
+                } catch { ended(error) }
             }
         }, ended: { [weak self] error in
             Task { @MainActor in
@@ -137,6 +139,7 @@ final class PhoneLiveVideoController: UIViewController {
         super.viewDidAppear(animated)
         UIApplication.shared.isIdleTimerDisabled = true
         guard maintenance == nil else { return }
+        CrashCapture.shared.setPhoneLiveView(true)
         CarPlayLiveDiagnostics.shared.record("Phone Live View appeared; APP ONLY; local LAN only; standard sample-buffer renderer")
         maintenance = Task { [weak self] in
             while !Task.isCancelled {
@@ -151,6 +154,7 @@ final class PhoneLiveVideoController: UIViewController {
         UIApplication.shared.isIdleTimerDisabled = false
         maintenance?.cancel()
         maintenance = nil
+        CrashCapture.shared.setPhoneLiveView(false)
         stop()
         CarPlayLiveDiagnostics.shared.record("Phone Live View disappeared; stream stopped")
     }
