@@ -13,6 +13,8 @@ private func galaxyMediaHeaders(_ response: HTTPURLResponse) -> [String: String]
 }
 
 private func galaxyRequestTimeout(method: String, path: String) -> TimeInterval {
+    // The system snapshot alone can take eight seconds before compression and transfer.
+    if method == "GET", path == "/api/starport/logs/bundle" { return 45 }
     // The parked snapshot worker allows up to 24 seconds for the cabin camera.
     if method == "POST", path == "/api/sentry/notifications/photo-test" { return 35 }
     // Preparing the first recording range on comma can take up to 30 seconds.

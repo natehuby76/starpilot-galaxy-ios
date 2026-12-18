@@ -943,6 +943,7 @@ private struct GalaxyPage: UIViewRepresentable {
             let id = ObjectIdentifier(download)
             guard downloads[id] != nil else { completionHandler(nil); return }
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                downloads.removeValue(forKey: id)
                 completionHandler(nil)
                 diagnostics.downloadFailed(URLError(.badServerResponse))
                 return
@@ -956,6 +957,7 @@ private struct GalaxyPage: UIViewRepresentable {
                 downloads[id] = (download, destination)
                 completionHandler(destination)
             } catch {
+                downloads.removeValue(forKey: id)
                 try? FileManager.default.removeItem(at: directory)
                 completionHandler(nil)
                 diagnostics.downloadFailed(error)
@@ -967,8 +969,8 @@ private struct GalaxyPage: UIViewRepresentable {
             diagnostics.offerDownload(destination)
         }
         func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-            if let (_, destination) = downloads.removeValue(forKey: ObjectIdentifier(download)),
-               let destination {
+            guard let (_, destination) = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+            if let destination {
                 try? FileManager.default.removeItem(at: destination.deletingLastPathComponent())
             }
             diagnostics.downloadFailed(error)
