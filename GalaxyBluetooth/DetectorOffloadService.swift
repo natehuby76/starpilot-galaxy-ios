@@ -492,10 +492,16 @@ final class DetectorOffloadService: ObservableObject {
         guard let o = try? model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["images": arr])),
               let r = o.featureValue(for: o.featureNames.first!)?.multiArrayValue else { return nil }
         let t3 = CFAbsoluteTimeGetCurrent()
-        let q = r.dataPointer.bindMemory(to: Float16.self, capacity: 5040 * 16)
+        // Core ML can pad each 16-value prediction to a 32-value row.
+        // Keep the wire index logical and use the physical stride for both reads.
+        guard r.dataType == .float16, r.shape == [1, 5040, 16],
+              r.strides[2].intValue == 1 else { return nil }
+        let rowStride = r.strides[1].intValue
+        guard rowStride >= 16 else { return nil }
+        let q = r.dataPointer.assumingMemoryBound(to: Float16.self)
         var scored = [(Float, Int)]()
         for i in 0..<5040 {
-            let base = q + i * 16
+            let base = q + i * rowStride
             var best = 0
             for k in 1..<12 where base[k] > base[best] { best = k }
             if shownClasses.contains(best), Float(base[best]) >= scoreLogit { scored.append((Float(base[best]), i)) }
@@ -505,7 +511,7 @@ final class DetectorOffloadService: ObservableObject {
         for (_, i) in scored.prefix(maxRows) {
             var row = Data(capacity: 34)
             row.append(le16(UInt16(i)))
-            let src = UnsafeRawBufferPointer(start: q + i * 16, count: 32)
+            let src = UnsafeRawBufferPointer(start: q + i * rowStride, count: 32)
             row.append(contentsOf: src)
             out.append(row)
         }
