@@ -15,6 +15,9 @@ struct ConnectionSettingsView: View {
     @ObservedObject private var sentry = SentryPush.shared
     @ObservedObject private var offload = DetectorOffloadService.shared
     @ObservedObject private var detectorModels = DetectorModelStore.shared
+    #if DEV_REPLAY
+    @State private var showDevReplay = false
+    #endif
     @State private var showDetectorModels = false
     @AppStorage("galaxy.app.offloadHostOverride") private var offloadHostOverride = ""
     @AppStorage(ShareGroup.sentryPreviewCameraKey, store: UserDefaults(suiteName: ShareGroup.id))
@@ -141,6 +144,9 @@ struct ConnectionSettingsView: View {
                 .init(color: model.navigationEnabled ? panel.opacity(0.8) : background, location: 1)
             ], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
         }.foregroundStyle(Color.primary)
+            #if DEV_REPLAY
+            .sheet(isPresented: $showDevReplay) { ReplaySheet() }
+            #endif
             .sheet(isPresented: $showMapSettings) {
                 NavigationMapSettings(model: model)
             }
@@ -809,6 +815,10 @@ struct ConnectionSettingsView: View {
                     Toggle("Developer mode", isOn: $model.developerMode).labelsHidden().accessibilityIdentifier("developer-mode-toggle")
                 }
                 if model.developerMode {
+                    #if DEV_REPLAY
+                    separator
+                    DevReplayEntry { showDevReplay = true }
+                    #endif
                     Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
                     toggleRow("sun.max", title: "Keep Live View awake", subtitle: "Keep the iPhone display on while Live View is open", isOn: $keepLiveAwake)
                     Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
