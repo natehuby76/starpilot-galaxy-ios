@@ -275,6 +275,7 @@ final class DetectorOffloadService: ObservableObject {
     @Published var avgMs = 0.0
     @Published var replies = 0
     @Published var lastReply: Date?
+    @Published var roadStatus = "off"
     weak var transport: PreferredTransport?
     private var announceTask: Task<Void, Never>?
     private var announcedHost = ""
@@ -289,6 +290,16 @@ final class DetectorOffloadService: ObservableObject {
     private var firstArrival = Date()
     private var frames = 0
     private var totalMs = 0.0
+    private let roadQueue = DispatchQueue(label: "galaxy.road.mask", qos: .userInitiated)
+    private let roadLock = NSLock()
+    private var roadBusy = false
+    private var roadModel: MLModel?
+    private var roadFrame = 0, roadRuns = 0, roadSkipped = 0, roadSentPackets = 0, roadErr = 0
+    private var roadMsTotal = 0.0
+    private var lastPlanes: ([UInt8], [UInt8], [UInt8])?
+    private var announcedRoad = false
+    private var linkTicks = 0, linkLast = CFAbsoluteTimeGetCurrent(), linkWorst = 0.0, linkSum = 0.0
+    private var link: CADisplayLink?
     private var rx = 0, bad = 0, inferFail = 0, sendErr = 0, sent = 0, dropped = 0, firstErr = ""
 
     func applyPreference() {
@@ -326,6 +337,7 @@ final class DetectorOffloadService: ObservableObject {
         if sock >= 0 { close(sock); sock = -1 }
         status = "off"
         announceTask?.cancel(); announceTask = nil
+        stopRoad()
         announcedHost = ""; lastAnnounce = .distantPast
         announced = ""
         Task { @MainActor in await self.post(["enabled": false]) }
@@ -342,9 +354,10 @@ final class DetectorOffloadService: ObservableObject {
         guard let host = manual ?? localAddresses().first(where: { $0.hasPrefix("en0 ") }).map({ String($0.dropFirst(4)) + ":5601" }) else {
             announced = "no Wi-Fi address"; announcedHost = ""; return
         }
-        if host == announcedHost, Date().timeIntervalSince(lastAnnounce) < 30 { return }
-        guard let code = await post(["enabled": true, "host": host]) else { announced = "waiting for comma"; return }
-        if code == 200 { announcedHost = host; lastAnnounce = Date(); announced = "comma has \(host)" }
+        let road = UserDefaults.standard.bool(forKey: AppPreference.roadMask)
+        if host == announcedHost, road == announcedRoad, Date().timeIntervalSince(lastAnnounce) < 30 { return }
+        guard let code = await post(["enabled": true, "host": host, "roadMask": road]) else { announced = "waiting for comma"; return }
+        if code == 200 { announcedHost = host; announcedRoad = road; lastAnnounce = Date(); announced = "comma has \(host)" }
         else { announced = "comma refused: HTTP \(code)" }
     }
 
@@ -369,6 +382,7 @@ final class DetectorOffloadService: ObservableObject {
         guard rc == 0 else { status = "bind failed \(errno)"; return }
         status = "listening on 5601"
         sock = fd
+        DispatchQueue.main.async { self.startDisplayMonitor() }
         announceTask = Task { @MainActor in
             while !Task.isCancelled {
                 await self.announce()
@@ -436,6 +450,7 @@ final class DetectorOffloadService: ObservableObject {
         out.append(le16(UInt16(rows.count)))
         for r in rows { out.append(r) }
         reply(out, from)
+        scheduleRoad(seq, sentNs, from)
         doneSeq = seq
         frames += 1; totalMs += ms
         let avg = totalMs / Double(frames), done = frames
@@ -472,6 +487,7 @@ final class DetectorOffloadService: ObservableObject {
             lock.lock(); planes[k] = r; lock.unlock()
         }
         guard let Y = planes[0], let U = planes[1], let V = planes[2], let model else { return nil }
+        lastPlanes = (Y, U, V)
         let t1 = CFAbsoluteTimeGetCurrent()
         guard let arr = try? MLMultiArray(shape: [1, 6, 192, 320], dataType: .float16) else { return nil }
         let plane = 192 * 320
@@ -523,6 +539,84 @@ final class DetectorOffloadService: ObservableObject {
         return out
     }
 
+
+    private var roadWanted: Bool { UserDefaults.standard.bool(forKey: AppPreference.roadMask) }
+
+    private func loadRoad() -> MLModel? {
+        if let roadModel { return roadModel }
+        guard let url = Bundle.main.url(forResource: "YOLOPRoad", withExtension: "mlmodelc") else { return nil }
+        let cfg = MLModelConfiguration()
+        cfg.computeUnits = .cpuAndGPU
+        roadModel = try? MLModel(contentsOf: url, configuration: cfg)
+        return roadModel
+    }
+
+    private func stopRoad() {
+        roadModel = nil
+        link?.invalidate(); link = nil
+        DispatchQueue.main.async { self.roadStatus = "off" }
+    }
+
+    private func scheduleRoad(_ seq: UInt32, _ sentNs: UInt64, _ from: sockaddr_in) {
+        guard roadWanted, let planes = lastPlanes else { return }
+        roadFrame += 1
+        guard roadFrame % 3 == 0 else { return }
+        roadLock.lock()
+        if roadBusy { roadSkipped += 1; roadLock.unlock(); return }
+        roadBusy = true
+        roadLock.unlock()
+        roadQueue.async { [self] in
+            autoreleasepool { runRoad(planes, seq, sentNs, from) }
+            roadLock.lock(); roadBusy = false; roadLock.unlock()
+        }
+    }
+
+    private func runRoad(_ planes: ([UInt8], [UInt8], [UInt8]), _ seq: UInt32, _ sentNs: UInt64, _ from: sockaddr_in) {
+        guard let model = loadRoad() else { roadErr += 1; publishRoad("road model missing"); return }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let S = RoadMask.size
+        guard let arr = try? MLMultiArray(shape: [1, 3, NSNumber(value: S), NSNumber(value: S)], dataType: .float32) else { roadErr += 1; return }
+        RoadMask.fillInput(arr.dataPointer.bindMemory(to: Float.self, capacity: 3 * S * S), y: planes.0, u: planes.1, v: planes.2)
+        guard let o = try? model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["images": arr])),
+              let drive = o.featureValue(for: "drive_area_seg")?.multiArrayValue,
+              let lane = o.featureValue(for: "lane_line_seg")?.multiArrayValue else { roadErr += 1; publishRoad("road inference failed"); return }
+        func on(_ a: MLMultiArray, _ y: Int, _ x: Int) -> Bool {
+            let st = a.strides.map { $0.intValue }
+            let i0 = y * st[2] + x * st[3], i1 = st[1] + i0
+            if a.dataType == .float16 { let q = a.dataPointer.assumingMemoryBound(to: Float16.self); return q[i1] > q[i0] }
+            let q = a.dataPointer.assumingMemoryBound(to: Float.self); return q[i1] > q[i0]
+        }
+        let bits = RoadMask.pack(drive: { on(drive, $0, $1) }, lane: { on(lane, $0, $1) })
+        let ms = Float((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+        let packets = RoadMask.packets(bits, magic: magic, seq: seq, sentNs: sentNs, ms: ms)
+        for pkt in packets { reply(pkt, from) }
+        let count = packets.count
+        roadRuns += 1; roadMsTotal += Double(ms); roadSentPackets += count
+        if roadRuns % 10 == 1 { publishRoad(nil) }
+    }
+
+    private func publishRoad(_ note: String?) {
+        let avg = roadRuns > 0 ? roadMsTotal / Double(roadRuns) : 0
+        let fps = linkTicks > 0 ? Double(linkTicks) / max(0.001, linkSum) : 0
+        let m = note ?? String(format: "runs %d skipped %d err %d avg %.1f ms | display %.0f fps, worst frame %.0f ms", roadRuns, roadSkipped, roadErr, avg, fps, linkWorst * 1000)
+        DispatchQueue.main.async { self.roadStatus = m }
+    }
+
+    private func startDisplayMonitor() {
+        guard link == nil else { return }
+        let l = CADisplayLink(target: DisplayTick { [weak self] in self?.tick() }, selector: #selector(DisplayTick.fire))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    private func tick() {
+        let now = CFAbsoluteTimeGetCurrent(), dt = now - linkLast
+        linkLast = now
+        guard dt < 1 else { return }
+        linkTicks += 1; linkSum += dt; linkWorst = max(linkWorst, dt)
+        if linkSum >= 10 { if roadWanted { publishRoad(nil) }; linkTicks = 0; linkSum = 0; linkWorst = 0 }
+    }
+
     @inline(__always) private func convert(_ src: UnsafePointer<UInt8>, _ dst: UnsafeMutablePointer<Float16>) {
         for k in 0..<(192 * 320) { dst[k] = Float16(src[k]) }
     }
@@ -541,6 +635,12 @@ final class DetectorOffloadService: ObservableObject {
         }
         return res
     }
+}
+
+final class DisplayTick: NSObject {
+    let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
+    @objc func fire() { body() }
 }
 
 extension Data {

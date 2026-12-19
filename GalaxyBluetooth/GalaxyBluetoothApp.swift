@@ -1112,6 +1112,7 @@ enum AppPreference {
     static let rememberDestinations = "galaxy.app.rememberDestinations"
     static let liveScreenAwake = "galaxy.app.liveScreenAwake"
     static let detectorOffload = "galaxy.app.detectorOffload"
+    static let roadMask = "galaxy.app.roadMask"
 }
 
 enum AppAppearance: String {

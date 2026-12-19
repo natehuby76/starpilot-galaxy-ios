@@ -51,6 +51,7 @@ probe bluetooth-setup-tests "$test_dir/BluetoothSetupProbe.swift"
 python3 tests/extract_bluetooth_reconnect.py "$test_dir/BluetoothReconnectProbe.swift"
 probe bluetooth-reconnect-tests "$test_dir/BluetoothReconnectProbe.swift"
 
+probe road-mask-tests GalaxyBluetooth/RoadMask.swift tests/RoadMaskRegression.swift
 probe read-cache-tests GalaxyBluetooth/GalaxyRequestTransport.swift tests/GalaxyReadCacheRegression.swift
 
 probe audio-pairing-tests GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/AudioPairing.swift tests/AudioPairingRegression.swift

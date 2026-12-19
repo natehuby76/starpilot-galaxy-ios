@@ -36,6 +36,7 @@ struct ConnectionSettingsView: View {
     @AppStorage(AppPreference.toolbarLabels) private var toolbarLabels = true
     @AppStorage(AppPreference.liveScreenAwake) private var keepLiveAwake = true
     @AppStorage(AppPreference.detectorOffload) private var detectorOffload = false
+    @AppStorage(AppPreference.roadMask) private var roadMask = false
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage("galaxy.app.language") private var language = "en"
     @AppStorage("galaxy.galacticalAnimations") private var galacticalAnimations = true
@@ -827,6 +828,8 @@ struct ConnectionSettingsView: View {
                         Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
                         row("waveform.path.ecg", title: "Offload status", subtitle: offloadSubtitle) { offloadPill }
                         Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
+                        toggleRow("road.lanes", title: "Road mask (beta)", subtitle: "Find drivable road and lane lines on the iPhone GPU and send them to the comma. Display only", isOn: $roadMask)
+                        Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
                         Button { withAnimation(.snappy) { showDetectorModels.toggle() } } label: {
                             row("square.stack.3d.up", title: "Detector model", subtitle: offload.modelName) {
                                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(muted).rotationEffect(.degrees(showDetectorModels ? 90 : 0))
@@ -841,6 +844,7 @@ struct ConnectionSettingsView: View {
                                 detailLine("Phone address", offload.addresses.isEmpty ? "None" : offload.addresses)
                                 detailLine("Comma link", offload.announced.isEmpty ? "Announcing…" : offload.announced)
                                 detailLine("Counters", offload.status)
+                                if roadMask { detailLine("Road mask", offload.roadStatus) }
                                 TextField("Announce address override (ip or ip:port)", text: $offloadHostOverride)
                                     .font(.footnote).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.numbersAndPunctuation)
                                     .padding(.horizontal, 10).padding(.vertical, 8).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
