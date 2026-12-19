@@ -354,7 +354,7 @@ final class DetectorOffloadService: ObservableObject {
         guard let host = manual ?? localAddresses().first(where: { $0.hasPrefix("en0 ") }).map({ String($0.dropFirst(4)) + ":5601" }) else {
             announced = "no Wi-Fi address"; announcedHost = ""; return
         }
-        let road = UserDefaults.standard.bool(forKey: AppPreference.roadMask)
+        let road = ((UserDefaults.standard.object(forKey: AppPreference.roadMask) as? Bool) ?? true)
         if host == announcedHost, road == announcedRoad, Date().timeIntervalSince(lastAnnounce) < 30 { return }
         guard let code = await post(["enabled": true, "host": host, "roadMask": road]) else { announced = "waiting for comma"; return }
         if code == 200 { announcedHost = host; announcedRoad = road; lastAnnounce = Date(); announced = "comma has \(host)" }
@@ -540,7 +540,7 @@ final class DetectorOffloadService: ObservableObject {
     }
 
 
-    private var roadWanted: Bool { UserDefaults.standard.bool(forKey: AppPreference.roadMask) }
+    private var roadWanted: Bool { ((UserDefaults.standard.object(forKey: AppPreference.roadMask) as? Bool) ?? true) }
 
     private func loadRoad() -> MLModel? {
         if let roadModel { return roadModel }
@@ -558,7 +558,7 @@ final class DetectorOffloadService: ObservableObject {
     }
 
     private func scheduleRoad(_ seq: UInt32, _ sentNs: UInt64, _ from: sockaddr_in) {
-        guard roadWanted, let planes = lastPlanes else { return }
+        guard roadWanted, ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue, let planes = lastPlanes else { return }
         roadFrame += 1
         guard roadFrame % 3 == 0 else { return }
         roadLock.lock()

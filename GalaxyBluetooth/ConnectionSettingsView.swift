@@ -36,7 +36,7 @@ struct ConnectionSettingsView: View {
     @AppStorage(AppPreference.toolbarLabels) private var toolbarLabels = true
     @AppStorage(AppPreference.liveScreenAwake) private var keepLiveAwake = true
     @AppStorage(AppPreference.detectorOffload) private var detectorOffload = false
-    @AppStorage(AppPreference.roadMask) private var roadMask = false
+    @AppStorage(AppPreference.roadMask) private var roadMask = true
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage("galaxy.app.language") private var language = "en"
     @AppStorage("galaxy.galacticalAnimations") private var galacticalAnimations = true
