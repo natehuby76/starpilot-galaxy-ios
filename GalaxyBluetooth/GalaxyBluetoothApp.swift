@@ -537,6 +537,7 @@ final class AppModel: ObservableObject {
         lan.onDiagnostic = { [weak self] in self?.connectionLog.record($0) }
         transport.onDiagnostic = { [weak self] in self?.connectionLog.record($0) }
         tunnel.onDiagnostic = { [weak self] in self?.connectionLog.record($0) }
+        DetectorOffloadService.shared.onEvent = { [weak self] in self?.connectionLog.record("Detector offload: " + $0) }
         tunnel.onEvent = { [weak self] reason in self?.objectWillChange.send(); self?.logConnection(reason) }
         lan.onEvent = { [weak self] reason in
             guard let self else { return }

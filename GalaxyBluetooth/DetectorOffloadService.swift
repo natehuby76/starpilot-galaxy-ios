@@ -277,8 +277,10 @@ final class DetectorOffloadService: ObservableObject {
     @Published var lastReply: Date?
     @Published var roadStatus = "off"
     weak var transport: PreferredTransport?
+    var onEvent: ((String) -> Void)?
     private var announceTask: Task<Void, Never>?
     private var announcedHost = ""
+    private var announcedModel = ""
     private var lastAnnounce = Date.distantPast
     private var modelStore: MLModel?
     private let modelLock = NSLock()
@@ -331,12 +333,12 @@ final class DetectorOffloadService: ObservableObject {
         let pick = DetectorModelStore.selectedModel()
         do {
             model = try MLModel(contentsOf: pick.url, configuration: cfg)
-            DispatchQueue.main.async { self.modelName = pick.name }
+            DispatchQueue.main.async { self.modelName = pick.name; self.onEvent?("model loaded: \(pick.name)") }
             return true
         } catch {
             if let url = Bundle.main.url(forResource: "StarPilotDetector", withExtension: "mlmodelc"), let fallback = try? MLModel(contentsOf: url, configuration: cfg) {
                 model = fallback
-                DispatchQueue.main.async { self.modelName = DetectorModelStore.bundledName + " (fallback)" }
+                DispatchQueue.main.async { self.modelName = DetectorModelStore.bundledName + " (fallback)"; self.onEvent?("model \(pick.name) failed to load, using \(DetectorModelStore.bundledName) (fallback)") }
                 return true
             }
             let message = "model error \(error)"
@@ -358,7 +360,7 @@ final class DetectorOffloadService: ObservableObject {
         status = "off"
         announceTask?.cancel(); announceTask = nil
         stopRoad()
-        announcedHost = ""; lastAnnounce = .distantPast
+        announcedHost = ""; announcedModel = ""; lastAnnounce = .distantPast
         announced = ""
         Task { @MainActor in await self.post(["enabled": false]) }
     }
@@ -376,10 +378,13 @@ final class DetectorOffloadService: ObservableObject {
             announced = "no Wi-Fi address"; announcedHost = ""; return
         }
         let road = ((UserDefaults.standard.object(forKey: AppPreference.roadMask) as? Bool) ?? true)
-        if host == announcedHost, road == announcedRoad, Date().timeIntervalSince(lastAnnounce) < 30 { return }
-        guard let code = await post(["enabled": true, "host": host, "roadMask": road]) else { announced = "waiting for comma"; return }
-        if code == 200 { announcedHost = host; announcedRoad = road; lastAnnounce = Date(); announced = "comma has \(host)" }
-        else { announced = "comma refused: HTTP \(code)" }
+        let model = modelName
+        if host == announcedHost, road == announcedRoad, model == announcedModel, Date().timeIntervalSince(lastAnnounce) < 30 { return }
+        guard let code = await post(DetectorAnnounce.body(host: host, roadMask: road, model: model)) else { announced = "waiting for comma"; return }
+        if code == 200 {
+            if model != announcedModel { onEvent?("comma told model: \(model)") }
+            announcedHost = host; announcedRoad = road; announcedModel = model; lastAnnounce = Date(); announced = "comma has \(host)"
+        } else { announced = "comma refused: HTTP \(code)" }
     }
 
     func start() {
@@ -449,7 +454,7 @@ final class DetectorOffloadService: ObservableObject {
         guard started, sock >= 0 else { return }
         loopGeneration += 1
         close(sock); sock = -1
-        announcedHost = ""; lastAnnounce = .distantPast
+        announcedHost = ""; announcedModel = ""; lastAnnounce = .distantPast
         if !openSocket() { status = status + " after " + reason; started = false; announceTask?.cancel(); announceTask = nil }
     }
 
