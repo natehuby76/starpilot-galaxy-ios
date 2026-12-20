@@ -33,7 +33,7 @@ import Foundation
         precondition(LoopbackServer.nativeReadDeadlines(snapshot, asset: "unrelated.js") == snapshot)
         let settings = try String(contentsOfFile: "tests/Fixtures/GalaxyWeb/js/settings.js", encoding: .utf8)
         let adaptedSettings = LoopbackServer.nativeReadDeadlines(settings, asset: "js/settings.js")
-        precondition(adaptedSettings.contains("&& !saving ? 20000 : 4000"), "Saving must retain its deadline")
+        precondition(adaptedSettings.contains("? (saving ? 15000 : 20000) : 4000"), "Bluetooth saves need room behind queued reads")
         let transport = OfflineTransport()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

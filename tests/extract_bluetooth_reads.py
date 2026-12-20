@@ -52,8 +52,9 @@ tests = r'''
         precondition(!Probe.shouldPauseFastReads(method: nil, notifications: true, cancelled: false))
         precondition(Probe.canDrainCancellation(method: "GET", requestSent: false))
         precondition(Probe.canDrainCancellation(method: "GET", requestSent: true))
-        precondition(!Probe.canDrainCancellation(method: "PUT", requestSent: false))
-        precondition(!Probe.canDrainCancellation(method: "POST", requestSent: false))
+        precondition(Probe.canDrainCancellation(method: "PUT", requestSent: false))
+        precondition(Probe.canDrainCancellation(method: "POST", requestSent: false))
+        precondition(!Probe.canDrainCancellation(method: nil, requestSent: false))
         precondition(Probe.canDrainCancellation(method: "PUT", requestSent: true))
         print("Bluetooth read policy, cancellation and priority passed")
     }
