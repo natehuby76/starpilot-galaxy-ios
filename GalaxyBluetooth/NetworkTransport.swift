@@ -208,8 +208,12 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
         connected = false; verifiedDeviceID = nil; generation = UUID().uuidString
         onEvent?(reason)
     }
+    private var firstContactProbe = false
+    private static let firstContactTimeout: TimeInterval = 3
     func probe() async -> Bool {
         guard endpoint != nil else { return false }
+        firstContactProbe = !connected
+        defer { firstContactProbe = false }
         pairingIdentityMismatch = false
         savedIdentityUnverifiable = false
         let expectedGeneration = generation
@@ -309,10 +313,11 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
             token = UUID()
             pending = Task {
                 let started = ProcessInfo.processInfo.systemUptime
-                onDiagnostic?("LAN session: authentication started; timeout=8s")
+                let authTimeout: TimeInterval = firstContactProbe ? Self.firstContactTimeout : 8
+                onDiagnostic?("LAN session: authentication started; timeout=\(Int(authTimeout))s")
                 defer { onDiagnostic?("LAN session: authentication finished; elapsed=\(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - started))s; cancelled=\(Task.isCancelled); superseded=\(original != generation)") }
                 var request = URLRequest(url: endpoint.appendingPathComponent("api/auth/session"))
-                request.timeoutInterval = 8
+                request.timeoutInterval = authTimeout
                 let (data, response) = try await load(request, 65_536)
                 onDiagnostic?("LAN session: HTTP \(response.statusCode); bytes=\(data.count)")
                 let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -354,6 +359,7 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
             request.httpBody = body.isEmpty ? nil : body
             request.timeoutInterval = LocalRequest.isPackageUpload(method: method, target: path) ? LocalRequest.packageUploadTimeout
                 : (method == "POST" && path == LANPairing.windowPath ? 35 : method == "POST" && path == "/api/navigation/action" ? 25 : galaxyRequestTimeout(method: method, path: path))
+            if firstContactProbe { request.timeoutInterval = min(request.timeoutInterval, Self.firstContactTimeout) }
             for (name, value) in headers where ["accept", "range", "content-type"].contains(name.lowercased()) {
                 request.setValue(value, forHTTPHeaderField: name)
             }
@@ -812,17 +818,28 @@ final class TunnelTransport: ObservableObject, GalaxyRequestTransport {
 
 @MainActor
 enum LANDiscoveryMatch {
-    static func first(addresses: [String], expectedDeviceID: String?, stillCurrent: () -> Bool,
-                      probe: (String, String) async -> Bool) async -> String? {
+    static func first(addresses: [String], expectedDeviceID: String?, stillCurrent: @escaping () -> Bool,
+                      probe: @escaping (String, String) async -> Bool) async -> String? {
         guard let identity = expectedDeviceID, !identity.isEmpty else { return nil }
         var seen = Set<String>()
+        var candidates: [String] = []
         for address in addresses.prefix(16) {
-            guard !Task.isCancelled, stillCurrent() else { return nil }
             guard seen.insert(address).inserted, (try? LANTransport.endpoint(address)) != nil else { continue }
-            let verified = await probe(address, identity)
-            guard !Task.isCancelled, stillCurrent() else { return nil }
-            if verified { return address }
+            candidates.append(address)
         }
-        return nil
+        guard !candidates.isEmpty, !Task.isCancelled, stillCurrent() else { return nil }
+        return await withTaskGroup(of: String?.self) { group in
+            for address in candidates {
+                group.addTask { @MainActor in
+                    guard !Task.isCancelled, stillCurrent() else { return nil }
+                    let verified = await probe(address, identity)
+                    return verified && !Task.isCancelled && stillCurrent() ? address : nil
+                }
+            }
+            for await result in group {
+                if let result { group.cancelAll(); return result }
+            }
+            return nil
+        }
     }
 }
