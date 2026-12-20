@@ -191,6 +191,18 @@ import Foundation
         precondition(routeEvents.contains { $0.contains("replay blocked") })
         precondition(routeEvents.contains { $0.contains("completed over bluetooth") })
         precondition(!routeEvents.contains { $0.contains("dispatched over") }, "Routine requests need only one completion event")
+        let flakyLAN = RouteStub("flaky"), flakyBLE = RouteStub("flakyble")
+        let flaky = PreferredTransport(lan: flakyLAN, bluetooth: flakyBLE, invalidateLAN: { _ in flakyLAN.connected = false })
+        flakyLAN.fail = true
+        let firstSlow = try await flaky.request(path: "/api/system/monitor", method: "GET", headers: [:], body: Data())
+        precondition(firstSlow.session == "flakyble" && flakyLAN.connected, "One failed Wi-Fi read must not mark the route down")
+        flakyLAN.fail = false
+        _ = try await flaky.request(path: "/api/system/monitor", method: "GET", headers: [:], body: Data())
+        flakyLAN.fail = true
+        _ = try await flaky.request(path: "/api/system/monitor", method: "GET", headers: [:], body: Data())
+        precondition(flakyLAN.connected, "A success between failures resets the count")
+        _ = try await flaky.request(path: "/api/system/monitor", method: "GET", headers: [:], body: Data())
+        precondition(!flakyLAN.connected, "Two failures in a row mark Wi-Fi down")
         let rejected = SecretGoodGalaxy.responseDiagnostic(Data(#"{"error":"Missing app request key."}"#.utf8), status: 403)
         precondition(rejected.contains("missing-app-request-key"))
         let privateBody = Data(#"{"error":"secret-token private coordinates","code":"private-code"}"#.utf8)
