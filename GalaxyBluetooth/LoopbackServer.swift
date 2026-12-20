@@ -413,6 +413,10 @@ final class LoopbackServer: ObservableObject {
             adapted = adapted.replacingOccurrences(of: "interval: this.constructor.interval,", with:
                 "interval: globalThis.__galaxyBluetooth && this.constructor.subject !== 'device state' ? Math.max(15000, this.constructor.interval) : this.constructor.interval,")
         }
+        if asset == "js/settings.js", source.contains("scheduleParkedRefresh() {") {
+            adapted = adapted.replacingOccurrences(of: " : 1500)", with:
+                " : globalThis.__galaxyBluetooth && this.page !== \"sentry\" ? 15000 : 1500)")
+        }
         return adapted
     }
 
