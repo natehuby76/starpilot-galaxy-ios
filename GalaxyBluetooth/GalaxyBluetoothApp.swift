@@ -900,7 +900,7 @@ final class AppModel: ObservableObject {
             firstConnection = Task { @MainActor in
                 defer { self.firstConnection = nil }
                 // Allow other advertisements to arrive before choosing an unpaired device.
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard self.phoneActive, self.wantsConnection, self.mode != .bluetooth,
                       !self.connectionSetupBusy, self.lan.expectedDeviceID == nil,
                       self.pairingKey.isEmpty, self.discovery.devices.count == 1,

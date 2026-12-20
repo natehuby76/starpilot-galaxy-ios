@@ -155,20 +155,27 @@ import Foundation
         }
         let tooLarge = Data("POST /api/android-auto/upload HTTP/1.1\r\nContent-Length: 268435457\r\n\r\n".utf8)
         do { _ = try LocalRequest.parse(tooLarge); preconditionFailure("Package limit must hold") } catch {}
-        let discoveryServer = Server()
-        var probed: [String] = []
+        var servers: [String: Server] = [:]
+        for address in ["192.168.1.90", "192.168.1.91"] { let server = Server(); server.corruptIdentity = address.hasSuffix("90"); servers[address] = server }
+        var probed = Set<String>()
         let discovered = await LANDiscoveryMatch.first(addresses: ["192.168.1.90", "192.168.1.90", "192.168.1.91"],
                                                        expectedDeviceID: "0123456789abcdef", stillCurrent: { true }) { address, identity in
-            probed.append(address)
-            discoveryServer.corruptIdentity = address.hasSuffix("90")
-            let candidate = LANTransport(load: discoveryServer.load)
+            probed.insert(address)
+            let candidate = LANTransport(load: servers[address]!.load)
             candidate.bind(to: identity)
             try! candidate.configure(address: address)
             let verified = await candidate.probe()
             precondition(candidate.verifiedDeviceID == (verified ? identity : nil))
             return verified
         }
-        precondition(discovered == "192.168.1.91" && probed == ["192.168.1.90", "192.168.1.91"], "Try alternate interfaces, never select a different comma")
+        precondition(discovered == "192.168.1.91" && probed == ["192.168.1.90", "192.168.1.91"], "Try alternate interfaces in parallel, never select a different comma")
+        let started = Date()
+        let fastest = await LANDiscoveryMatch.first(addresses: ["192.168.1.80", "192.168.1.81", "192.168.1.82"], expectedDeviceID: "0123456789abcdef", stillCurrent: { true }) { address, _ in
+            if address.hasSuffix("82") { try? await Task.sleep(nanoseconds: 100_000_000); return true }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            return false
+        }
+        precondition(fastest == "192.168.1.82" && Date().timeIntervalSince(started) < 1, "A verified address must win without waiting on stale ones")
         let unknown = await LANDiscoveryMatch.first(addresses: ["192.168.1.91"], expectedDeviceID: nil, stillCurrent: { true }) { _, _ in
             preconditionFailure("First-time discovery requires an explicit choice")
         }
