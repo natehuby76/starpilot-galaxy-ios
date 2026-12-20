@@ -405,7 +405,7 @@ final class LoopbackServer: ObservableObject {
         case "js/snapshot-feed.js" where source.contains("export class SnapshotFeed"):
             timeout = "globalThis.__galaxyBluetooth && this.constructor.subject !== 'device state' ? 20000 : 4000"
         case "js/settings.js" where source.contains("async run(operation,"):
-            timeout = "globalThis.__galaxyBluetooth && !saving ? 20000 : 4000"
+            timeout = "globalThis.__galaxyBluetooth ? (saving ? 15000 : 20000) : 4000"
         default: return source
         }
         var adapted = source.replacingOccurrences(of: "    }, 4000)", with: "    }, \(timeout))")

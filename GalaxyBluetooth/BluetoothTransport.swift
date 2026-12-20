@@ -357,7 +357,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
             queue.remove(at: index).completion.resume(throwing: CancellationError())
         } else if active?.id == id {
             if Self.canDrainCancellation(method: active?.method, requestSent: writeIndex >= outgoing.count) {
-                // Finish read-only requests even if their outgoing frame is still being sent.
+                // Finish the outgoing frame so the encrypted stream stays aligned; the reply is dropped.
                 activeCancelled = true
             } else {
                 failConnection("Request cancelled. Reconnect before sending another request.")
@@ -366,7 +366,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
     }
 
     static func canDrainCancellation(method: String?, requestSent: Bool) -> Bool {
-        method == "GET" || requestSent
+        method != nil
     }
 
     static func useNotifications(method: String, path: String, supported: Bool, fastReads: Bool = false) -> Bool {
