@@ -436,6 +436,11 @@ final class PreferredTransport: ObservableObject, GalaxyRequestTransport {
     var connected: Bool { selectedRoute != nil }
     var usesLAN: Bool { selectedRoute == .lan }
     private var localDelay: TimeInterval = 0.2
+    private var lanSoftFailures = 0
+    private static func isSoftNetworkFailure(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return code == .timedOut || code == .networkConnectionLost
+    }
     var localRefreshDelay: TimeInterval? { usesLAN ? localDelay : nil }
     var usesNetwork: Bool { selectedRoute == .lan || selectedRoute == .tunnel }
     var label: String { selectedRoute?.title ?? "Reconnecting…" }
@@ -483,6 +488,7 @@ final class PreferredTransport: ObservableObject, GalaxyRequestTransport {
                 let response = try await chosen.request(path: path, method: method, headers: headers, body: body)
                 let elapsed = ProcessInfo.processInfo.systemUptime - started
                 if route == .lan {
+                    lanSoftFailures = 0
                     let target = response.status >= 400 ? 2.0 : min(2, max(0.2, elapsed * 2))
                     // Back off immediately; recover gradually rather than oscillating.
                     localDelay = target > localDelay ? target : max(target, localDelay * 0.9)
@@ -502,9 +508,17 @@ final class PreferredTransport: ObservableObject, GalaxyRequestTransport {
                 recordDiagnostic("Request #\(requestID) \(method) \(SecretGoodGalaxy.diagnosticPath(path)) failed over \(route.rawValue); elapsed=\(String(format: "%.3f", elapsed))s; mode=\(mode.rawValue); \(diagnosticAvailability); cancelled=\(Task.isCancelled); \(LANTransport.failureCode(error))")
                 if route == .lan { localDelay = 2 }
                 try Task.checkCancellation()
-                guard error is URLError, route != .bluetooth else { throw error }
-                if route == .lan { invalidateLAN("LAN request failed: " + LANTransport.failureCode(error)) }
-                else { invalidateTunnel("Tunnel request failed: " + LANTransport.failureCode(error)) }
+                let readOnly = ["GET", "HEAD"].contains(method)
+                let supersededRead = error is CancellationError && readOnly && route != .bluetooth
+                guard error is URLError || supersededRead, route != .bluetooth else { throw error }
+                if route == .lan {
+                    if supersededRead { recordDiagnostic("Request #\(requestID) \(method) \(SecretGoodGalaxy.diagnosticPath(path)) route changed mid-request; retrying on remaining routes") }
+                    else if Self.isSoftNetworkFailure(error) {
+                        lanSoftFailures += 1
+                        if lanSoftFailures >= 2 { lanSoftFailures = 0; invalidateLAN("LAN request failed: " + LANTransport.failureCode(error)) }
+                    } else { lanSoftFailures = 0; invalidateLAN("LAN request failed: " + LANTransport.failureCode(error)) }
+                }
+                else if !supersededRead { invalidateTunnel("Tunnel request failed: " + LANTransport.failureCode(error)) }
                 // An uncertain write must never be replayed on another connection.
                 guard ["GET", "HEAD"].contains(method) else {
                     recordDiagnostic("Request #\(requestID) \(method) \(SecretGoodGalaxy.diagnosticPath(path)) uncertain write: replay blocked")
