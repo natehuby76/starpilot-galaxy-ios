@@ -652,13 +652,8 @@ final class DetectorOffloadService: ObservableObject {
         guard let o = try? model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["images": arr])),
               let drive = o.featureValue(for: "drive_area_seg")?.multiArrayValue,
               let lane = o.featureValue(for: "lane_line_seg")?.multiArrayValue else { roadErr += 1; publishRoad("road inference failed"); return }
-        func on(_ a: MLMultiArray, _ y: Int, _ x: Int) -> Bool {
-            let st = a.strides.map { $0.intValue }
-            let i0 = y * st[2] + x * st[3], i1 = st[1] + i0
-            if a.dataType == .float16 { let q = a.dataPointer.assumingMemoryBound(to: Float16.self); return q[i1] > q[i0] }
-            let q = a.dataPointer.assumingMemoryBound(to: Float.self); return q[i1] > q[i0]
-        }
-        let bits = RoadMask.pack(drive: { on(drive, $0, $1) }, lane: { on(lane, $0, $1) })
+        let driveOn = RoadPlane(drive), laneOn = RoadPlane(lane)
+        let bits = RoadMask.pack(drive: { driveOn.on($0, $1) }, lane: { laneOn.on($0, $1) })
         let ms = Float((CFAbsoluteTimeGetCurrent() - t0) * 1000)
         let packets = RoadMask.packets(bits, magic: magic, seq: seq, sentNs: sentNs, ms: ms)
         for pkt in packets { reply(pkt, from) }
@@ -706,6 +701,23 @@ final class DetectorOffloadService: ObservableObject {
             if name.hasPrefix("en") || name.hasPrefix("bridge") || name.hasPrefix("pdp") { res.append("\(name) \(ip)") }
         }
         return res
+    }
+}
+
+private struct RoadPlane {
+    let pointer: UnsafeRawPointer
+    let half: Bool
+    let channel: Int, row: Int, column: Int
+    init(_ array: MLMultiArray) {
+        let strides = array.strides.map { $0.intValue }
+        pointer = UnsafeRawPointer(array.dataPointer)
+        half = array.dataType == .float16
+        channel = strides[1]; row = strides[2]; column = strides[3]
+    }
+    @inline(__always) func on(_ y: Int, _ x: Int) -> Bool {
+        let i0 = y * row + x * column, i1 = channel + i0
+        if half { let q = pointer.assumingMemoryBound(to: Float16.self); return q[i1] > q[i0] }
+        let q = pointer.assumingMemoryBound(to: Float.self); return q[i1] > q[i0]
     }
 }
 
