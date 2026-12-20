@@ -265,7 +265,7 @@ final class DetectorOffloadService: ObservableObject {
 
     private init() {
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.backgrounded = true }
-        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.backgrounded = false }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.backgrounded = false; self?.reopenSocket("returned to foreground") }
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.applyPreference() }
     }
     @Published var status = "starting"
@@ -280,7 +280,21 @@ final class DetectorOffloadService: ObservableObject {
     private var announceTask: Task<Void, Never>?
     private var announcedHost = ""
     private var lastAnnounce = Date.distantPast
-    private var model: MLModel?
+    private var modelStore: MLModel?
+    private let modelLock = NSLock()
+    private var model: MLModel? {
+        get { modelLock.lock(); defer { modelLock.unlock() }; return modelStore }
+        set { modelLock.lock(); modelStore = newValue; modelLock.unlock() }
+    }
+    private let loadQueue = DispatchQueue(label: "galaxy.offload.model", qos: .userInitiated)
+    private var loadGeneration = 0
+    private var boundInterface: String?
+    private let loopLock = NSLock()
+    private var loopGenerationStore = 0
+    private var loopGeneration: Int {
+        get { loopLock.lock(); defer { loopLock.unlock() }; return loopGenerationStore }
+        set { loopLock.lock(); loopGenerationStore = newValue; loopLock.unlock() }
+    }
     private var current: UInt32 = 0
     private var doneSeq: UInt32?
     private var dups = 0
@@ -303,7 +317,10 @@ final class DetectorOffloadService: ObservableObject {
     private var rx = 0, bad = 0, inferFail = 0, sendErr = 0, sent = 0, dropped = 0, firstErr = ""
 
     func applyPreference() {
-        if UserDefaults.standard.bool(forKey: AppPreference.detectorOffload) { start() } else { stop() }
+        if UserDefaults.standard.bool(forKey: AppPreference.detectorOffload) {
+            start()
+            if started, sock >= 0 { if roadWanted { startDisplayMonitor() } else if link != nil { link?.invalidate(); link = nil } }
+        } else { stop() }
     }
 
     @Published var modelName = DetectorModelStore.bundledName
@@ -322,19 +339,22 @@ final class DetectorOffloadService: ObservableObject {
                 DispatchQueue.main.async { self.modelName = DetectorModelStore.bundledName + " (fallback)" }
                 return true
             }
-            status = "model error \(error)"; started = false
+            let message = "model error \(error)"
+            DispatchQueue.main.async { self.stop(); self.status = message }
             return false
         }
     }
 
-    func reloadModel() { if started { _ = loadModel() } }
+    func reloadModel() { if started { loadQueue.async { [weak self] in _ = self?.loadModel() } } }
 
     func refreshAddresses() { addresses = localAddresses().joined(separator: "\n") }
 
     func stop() {
         guard started else { return }
         started = false
+        loopGeneration += 1
         if sock >= 0 { close(sock); sock = -1 }
+        boundInterface = nil
         status = "off"
         announceTask?.cancel(); announceTask = nil
         stopRoad()
@@ -351,7 +371,8 @@ final class DetectorOffloadService: ObservableObject {
     @MainActor private func announce() async {
         let typed = (UserDefaults.standard.string(forKey: "galaxy.app.offloadHostOverride") ?? "").trimmingCharacters(in: .whitespaces)
         let manual = !typed.isEmpty && typed.allSatisfy { $0.isNumber || $0 == "." || $0 == ":" } ? (typed.contains(":") ? typed : typed + ":5601") : nil
-        guard let host = manual ?? localAddresses().first(where: { $0.hasPrefix("en0 ") }).map({ String($0.dropFirst(4)) + ":5601" }) else {
+        if let wanted = offloadInterface(), wanted != boundInterface { reopenSocket("network interface changed to \(wanted)") }
+        guard let host = manual ?? offloadInterface().flatMap({ name in localAddresses().first(where: { $0.hasPrefix(name + " ") }).map { String($0.dropFirst(name.count + 1)) + ":5601" } }) else {
             announced = "no Wi-Fi address"; announcedHost = ""; return
         }
         let road = ((UserDefaults.standard.object(forKey: AppPreference.roadMask) as? Bool) ?? true)
@@ -365,43 +386,94 @@ final class DetectorOffloadService: ObservableObject {
         guard !started else { return }
         started = true
         addresses = localAddresses().joined(separator: "\n")
-        guard loadModel() else { return }
-        let fd = socket(AF_INET, SOCK_DGRAM, 0)
-        var one: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
-        var buf: Int32 = 2 * 1024 * 1024
-        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buf, socklen_t(MemoryLayout<Int32>.size))
-        var wifi = if_nametoindex("en0")
-        if wifi != 0 { setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &wifi, socklen_t(MemoryLayout<UInt32>.size)) }
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = UInt16(5601).bigEndian
-        addr.sin_addr.s_addr = INADDR_ANY
-        let rc = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
-        guard rc == 0 else { status = "bind failed \(errno)"; return }
-        status = "listening on 5601"
-        sock = fd
-        DispatchQueue.main.async { self.startDisplayMonitor() }
+        status = "loading model"
+        loadGeneration += 1
+        let generation = loadGeneration
+        loadQueue.async { [weak self] in
+            guard let self else { return }
+            let loaded = self.loadModel()
+            DispatchQueue.main.async {
+                guard loaded, self.started, generation == self.loadGeneration, self.sock < 0 else { return }
+                self.beginListening()
+            }
+        }
+    }
+
+    private func beginListening() {
+        guard openSocket() else { started = false; return }
+        if roadWanted { startDisplayMonitor() }
         announceTask = Task { @MainActor in
             while !Task.isCancelled {
                 await self.announce()
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
         }
-        Thread.detachNewThread { [weak self] in self?.loop(fd) }
+    }
+
+    private func offloadInterface() -> String? {
+        let names = localAddresses().map { String($0.split(separator: " ")[0]) }.filter { !$0.hasPrefix("pdp") }
+        return names.contains("en0") ? "en0" : names.first
+    }
+
+    private func openSocket() -> Bool {
+        let name = offloadInterface()
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { status = "socket failed \(errno)"; return false }
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        var buf: Int32 = 2 * 1024 * 1024
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buf, socklen_t(MemoryLayout<Int32>.size))
+        var wait = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+        if name == "en0" {
+            var wifi = if_nametoindex("en0")
+            if wifi != 0 { setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &wifi, socklen_t(MemoryLayout<UInt32>.size)) }
+        }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = UInt16(5601).bigEndian
+        addr.sin_addr.s_addr = INADDR_ANY
+        let rc = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        guard rc == 0 else { let code = errno; close(fd); status = "bind failed \(code)"; return false }
+        boundInterface = name
+        loopGeneration += 1
+        let generation = loopGeneration
+        sock = fd
+        status = "listening on 5601"
+        Thread.detachNewThread { [weak self] in self?.loop(fd, generation) }
+        return true
+    }
+
+    func reopenSocket(_ reason: String) {
+        guard started, sock >= 0 else { return }
+        loopGeneration += 1
+        close(sock); sock = -1
+        announcedHost = ""; lastAnnounce = .distantPast
+        if !openSocket() { status = status + " after " + reason; started = false; announceTask?.cancel(); announceTask = nil }
     }
 
     private var sock: Int32 = -1
 
-    private func loop(_ fd: Int32) {
+    private func loop(_ fd: Int32, _ generation: Int) {
         var pkt = [UInt8](repeating: 0, count: 4096)
-        while started {
+        while started && generation == loopGeneration {
             var from = sockaddr_in()
             var len = socklen_t(MemoryLayout<sockaddr_in>.size)
             let n = withUnsafeMutablePointer(to: &from) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &pkt, pkt.count, 0, $0, &len) } }
-            if n < 0 && (errno == EBADF || errno == ENOTSOCK) { break }
-            if n <= 0 { continue }
+            if n < 0 {
+                let code = errno
+                if code == EAGAIN || code == EWOULDBLOCK || code == EINTR { continue }
+                if code == EBADF || code == ENOTSOCK {
+                    if started && generation == loopGeneration {
+                        DispatchQueue.main.async { if generation == self.loopGeneration { self.reopenSocket("socket was closed") } }
+                    }
+                    break
+                }
+                usleep(50_000)
+                continue
+            }
+            if n == 0 { continue }
             // This detached thread has no run loop to drain Core ML temporaries.
             autoreleasepool {
                 handle(Data(pkt[0..<n]), from)
