@@ -3531,6 +3531,34 @@
         }
       }
     },
+    "Controls" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controles"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commandes"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제어"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制"
+          }
+        }
+      }
+    },
     "Copy all diagnostics" : {
       "localizations" : {
         "es" : {
@@ -4926,30 +4954,30 @@
         }
       }
     },
-    "Drag to reorder. The first four available shortcuts appear in the Galaxy toolbar. The others are in the options menu." : {
+    "Drag to reorder. The first available shortcuts appear in the Galaxy toolbar. The others are in the options menu." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arrastra para reordenar. Los cuatro primeros accesos directos disponibles aparecen en la barra de Galaxy. Los demás están en el menú de opciones."
+            "value" : "Arrastra para reordenar. Los primeros accesos directos disponibles aparecen en la barra de Galaxy. Los demás están en el menú de opciones."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Faites glisser pour réorganiser. Les quatre premiers raccourcis disponibles apparaissent dans la barre Galaxy. Les autres sont dans le menu d’options."
+            "value" : "Faites glisser pour réorganiser. Les premiers raccourcis disponibles apparaissent dans la barre Galaxy. Les autres sont dans le menu d’options."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "드래그해 순서를 바꾸세요. 사용 가능한 처음 네 개의 바로 가기가 Galaxy 도구 막대에 표시되고 나머지는 옵션 메뉴에 있습니다."
+            "value" : "드래그해 순서를 바꾸세요. 사용 가능한 처음 바로 가기들이 Galaxy 도구 막대에 표시되고 나머지는 옵션 메뉴에 있습니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "拖动以重新排序。前四个可用的快捷方式显示在 Galaxy 工具栏中，其他的在选项菜单中。"
+            "value" : "拖动以重新排序。最前面的可用快捷方式显示在 Galaxy 工具栏中，其他的在选项菜单中。"
           }
         }
       }
@@ -16613,6 +16641,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未铺装道路"
+          }
+        }
+      }
+    },
+    "Updates" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualizaciones"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mises à jour"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新"
           }
         }
       }

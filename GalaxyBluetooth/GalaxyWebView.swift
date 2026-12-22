@@ -12,32 +12,41 @@ struct GalaxyBarItem: Decodable, Identifiable, Equatable {
         case "home": return "house.fill"
         case "toggles": return "switch.2"
         case "tools": return "wrench.and.screwdriver"
+        case "navigation": return "signpost.right.and.left"
+        case "updates": return "arrow.triangle.2.circlepath"
         case "routes": return "film.stack"
         case "back": return "chevron.backward"
         case "search": return "magnifyingglass"
         case "theme": return "circle.lefthalf.filled"
         case "menu": return "list.bullet"
-        default: return "rectangle.portrait.and.arrow.right"
+        case "signout": return "rectangle.portrait.and.arrow.right"
+        default: return "square.grid.2x2"
         }
     }
-    var primary: Bool { ["home", "toggles", "tools", "routes"].contains(id) }
+    var primary: Bool { ["home", "toggles", "tools", "navigation", "updates", "routes"].contains(id) }
 }
 
 enum GalaxyToolbar {
     static let orderKey = "galaxy.app.toolbarOrder"
-    static let defaults = ["home", "toggles", "tools", "routes", "search", "theme", "menu"]
-    static let labels = ["home": "Home", "toggles": "Toggles", "tools": "Tools", "routes": "Routes",
+    static let defaults = ["home", "toggles", "tools", "navigation", "updates", "routes", "search", "theme", "menu"]
+    static let labels = ["home": "Home", "toggles": "Toggles", "tools": "Tools", "navigation": "Navigation", "updates": "Updates", "routes": "Routes",
                          "search": "Search", "theme": "Theme", "menu": "Galaxy menu"]
 
     static func order(_ stored: String) -> [String] {
-        var seen = Set<String>()
-        return (stored.split(separator: ",").map(String.init) + defaults).filter {
-            defaults.contains($0) && seen.insert($0).inserted
+        var result: [String] = []
+        for id in stored.split(separator: ",").map(String.init) where defaults.contains(id) && !result.contains(id) {
+            result.append(id)
         }
+        for (index, id) in defaults.enumerated() where !result.contains(id) {
+            let previous = defaults[..<index].last { result.contains($0) }
+            result.insert(id, at: previous.flatMap { result.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
+        }
+        return result
     }
 
     static func visible(_ stored: String, items: [GalaxyBarItem]) -> [GalaxyBarItem] {
-        Array(order(stored).compactMap { id in items.first { $0.id == id } }.prefix(4))
+        let count = min(5, max(4, items.filter(\.primary).count))
+        return Array(order(stored).compactMap { id in items.first { $0.id == id } }.prefix(count))
     }
 }
 
@@ -103,7 +112,7 @@ final class GalaxyPageDiagnostics: ObservableObject {
         guard let web = barWebView, let value = try? await web.callAsyncJavaScript(
             "return await window.__galaxyStartupPages?.()", arguments: [:], in: nil, contentWorld: .page),
               let rows = value as? [[String: String]], !rows.isEmpty else { return StartupPage.cached }
-        var pages = StartupPage.primary
+        var pages = rows.contains { $0["id"] == "/" } ? [] : StartupPage.primary
         for row in rows {
             guard let id = row["id"], let name = row["name"], StartupPage.valid(id), !name.isEmpty,
                   !pages.contains(where: { $0.id == id }) else { continue }
@@ -386,6 +395,8 @@ private struct GalaxyPage: UIViewRepresentable {
             html.native-galaxy-pill:not(.native-layout-editor) .gx-appbar:has(.gx-searchbox.open) { padding-top: 0; }
             html.native-galaxy-pill .gx-appbar:has(.gx-searchbox.open) :is(.gx-appbar__back, .gx-appbar__home, .gx-appbar__right, .gx-appbar__menu, .gx-theme-toggle) { display: none !important; }
             html.native-galaxy-pill .gx-content { padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom, 0px)) !important; }
+            html.native-galaxy-pill .gx-category-picker { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+            html.native-galaxy-pill body:has(> .gx-category-picker) .gx-content { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)) !important; }
             html.native-layout-editor .blur-nav,
             html.native-layout-editor .gx-appbar__pill,
             html.native-layout-editor .gx-appbar__menu,
@@ -426,7 +437,8 @@ private struct GalaxyPage: UIViewRepresentable {
             try { window.webkit.messageHandlers.galaxyDiagnostics.postMessage({kind: 'editorFocus', active: focused}); } catch (_) {}
           };
           // BEGIN GALAXY PILL
-          const primaryIcons = {'bi-house-fill':'home', 'bi-toggle-on':'toggles', 'bi-tools':'tools', 'bi-camera-reels':'routes'};
+          const primaryIcons = {'bi-house-fill':'home', 'bi-toggle-on':'toggles', 'bi-tools':'tools',
+            'bi-signpost-split':'navigation', 'bi-arrow-repeat':'updates', 'bi-camera-reels':'routes'};
           const headerSelectors = {back:'.gx-appbar__back', search:'.gx-search-toggle', theme:'.gx-theme-toggle', menu:'.gx-appbar__menu', signout:'.gx-appbar__right > button'};
           let buttons = new Map();
           let lastBar = '';
@@ -436,11 +448,12 @@ private struct GalaxyPage: UIViewRepresentable {
             const next = new Map();
             let compatible = !!header && !!nav;
             for (const button of nav?.querySelectorAll('button') || []) {
-              const id = Object.keys(primaryIcons).find(icon => button.querySelector('.' + icon));
-              if (!id || next.has(primaryIcons[id])) { compatible = false; break; }
-              next.set(primaryIcons[id], button);
+              const icon = Object.keys(primaryIcons).find(name => button.querySelector('.' + name));
+              const id = icon ? primaryIcons[icon] : 'tab-' + next.size;
+              if (next.has(id)) { compatible = false; break; }
+              next.set(id, button);
             }
-            compatible &&= next.size === 4;
+            compatible &&= next.has('home') && next.size >= 3 && next.size <= 7;
             if (compatible) {
               for (const [id, selector] of Object.entries(headerSelectors)) {
                 const button = header.querySelector(selector);

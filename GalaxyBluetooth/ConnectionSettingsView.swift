@@ -126,15 +126,17 @@ struct ConnectionSettingsView: View {
             .sheet(isPresented: $showStartupPages) { startupPicker }
             .sheet(isPresented: $showToolbarOrder) {
                 let shortcuts = GalaxyToolbar.order(toolbarOrder)
+                let bar = model.galaxyPage.barItems
+                let shown = bar.isEmpty ? Array(shortcuts.prefix(4)) : GalaxyToolbar.visible(toolbarOrder, items: bar).map(\.id)
                 NavigationStack {
                     List {
                         Section {
                             ForEach(shortcuts, id: \.self) { id in
                                 HStack {
-                                    Label(LocalizedStringKey(GalaxyToolbar.labels[id] ?? id),
+                                    Label(LocalizedStringKey(id == "toggles" && bar.contains { $0.id == "updates" } ? "Controls" : GalaxyToolbar.labels[id] ?? id),
                                           systemImage: GalaxyBarItem.icon(for: id))
                                     Spacer()
-                                    if let slot = shortcuts.firstIndex(of: id), slot < 4 {
+                                    if let slot = shown.firstIndex(of: id) {
                                         Text("\(slot + 1)").foregroundStyle(.secondary)
                                     }
                                 }
@@ -143,7 +145,7 @@ struct ConnectionSettingsView: View {
                                 items.move(fromOffsets: source, toOffset: destination)
                                 toolbarOrder = items.joined(separator: ",")
                             }
-                        } footer: { Text("Drag to reorder. The first four available shortcuts appear in the Galaxy toolbar. The others are in the options menu.") }
+                        } footer: { Text("Drag to reorder. The first available shortcuts appear in the Galaxy toolbar. The others are in the options menu.") }
                         Button("Reset order") { toolbarOrder = "" }
                     }.environment(\.editMode, .constant(.active))
                         .navigationTitle("Galaxy toolbar").navigationBarTitleDisplayMode(.inline)
@@ -565,7 +567,7 @@ struct ConnectionSettingsView: View {
 
     private var startupLabel: String {
         if let tab = CompanionTab(rawValue: startupPage) { return tab.rawValue }
-        if let page = startupPages.first(where: { $0.id == startupPage }) { return "Galaxy · " + page.name }
+        if let page = (startupPages + StartupPage.primary).first(where: { $0.id == startupPage }) { return "Galaxy · " + page.name }
         return "Galaxy · " + startupPage
     }
 
@@ -695,7 +697,7 @@ struct ConnectionSettingsView: View {
                 separator
                 if expandedGalaxyView {
                     if !DuoLayout.isEnabled {
-                        row("arrow.up.arrow.down", title: "Galaxy toolbar", subtitle: "Choose and arrange four shortcuts") {
+                        row("arrow.up.arrow.down", title: "Galaxy toolbar", subtitle: "Choose and arrange your shortcuts") {
                             Button("Edit") { showToolbarOrder = true }
                                 .font(.caption).frame(minHeight: 44)
                         }
