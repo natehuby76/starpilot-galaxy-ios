@@ -228,7 +228,7 @@ final class SentryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
         }
         if info["type"] as? String == HomeLinkStore.notificationType {
             Task { @MainActor in
-                AppModel.shared.showHouse = true
+                AppModel.shared.tab = .car
                 completion()
             }
             return

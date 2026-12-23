@@ -45,7 +45,7 @@ struct ConnectionSettingsView: View {
     @AppStorage("galaxy.location.hideIndicator") private var hideLocationIndicator = false
     @Namespace private var modeSelection
     @Environment(\.reduceGalacticalMotion) private var reduceMotion
-    @AppStorage(AppPreference.startupPage) private var startupPage = "/"
+    @AppStorage(AppPreference.startupPage) private var startupPage = CompanionTab.car.rawValue
     @State private var showStartupPages = false
     @State private var startupPages = StartupPage.cached
     @State private var startupSearch = ""
@@ -262,7 +262,6 @@ struct ConnectionSettingsView: View {
                 pageHeader(orbitScale: dynamicTypeSize.isAccessibilitySize ? nil : 0.42)
                 pageHeader(orbitScale: nil)
             }
-            if homeLink.linked { HouseCard { model.showHouse = true } }
             let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 22)) : AnyLayout(VStackLayout(spacing: 20))
             // Bound SwiftUI type depth on the launch screen. The device runtime can
             // exhaust the main thread stack when resolving all panels as one type.

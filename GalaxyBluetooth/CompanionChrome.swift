@@ -148,6 +148,7 @@ struct GalaxyPillMenu: UIViewRepresentable {
         if let showAppTabs {
             appActions.append(UIAction(title: String(localized: "Show app tabs", locale: locale), image: UIImage(systemName: "square.grid.2x2")) { _ in showAppTabs() })
         }
+        appActions.append(UIAction(title: String(localized: "Car", locale: locale), image: UIImage(systemName: CompanionTab.car.icon)) { _ in select(.car) })
         if model.navigationEnabled {
             appActions.append(UIAction(title: String(localized: "Navigation", locale: locale), image: UIImage(systemName: CompanionTab.navigation.icon)) { _ in
                 if model.navigationEnabled { select(.navigation) }
@@ -184,6 +185,8 @@ struct CompanionNavigationBar: View {
     let select: (CompanionTab) -> Void
     @Environment(\.reduceGalacticalMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    private var tabs: [CompanionTab] { CompanionTab.main(navigation: statusModel?.navigationEnabled != false) }
+    private func labelled(_ item: CompanionTab) -> Bool { tabs.count < 4 || tab == item || (tab == .logs && item == .connections) }
     private var idleKey: String { "\(tab.rawValue)-\(expanded)-\(navigation.navigating)-\(voiceOver)" }
     var body: some View {
         GeometryReader { geometry in
@@ -191,12 +194,16 @@ struct CompanionNavigationBar: View {
             // envelope and transforms animate; labels never squeeze and reflow.
             ZStack(alignment: .leading) {
                 HStack(spacing: 5) {
-                    ForEach(statusModel?.navigationEnabled == false ? [CompanionTab.galaxy, .connections] : [CompanionTab.galaxy, .navigation, .connections]) { item in
+                    ForEach(tabs) { item in
                         Button { select(item) } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: item.icon).font(.system(size: 15, weight: .semibold))
-                                Text(LocalizedStringKey(item.rawValue)).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
-                            }.frame(maxWidth: .infinity).frame(height: 44)
+                                if labelled(item) {
+                                    Text(LocalizedStringKey(item.rawValue)).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                                        .fixedSize(horizontal: tabs.count > 3, vertical: false)
+                                }
+                            }.padding(.horizontal, labelled(item) && tabs.count > 3 ? 14 : 0)
+                                .frame(maxWidth: labelled(item) && tabs.count > 3 ? nil : .infinity).frame(height: 44).contentShape(Rectangle())
                                 .foregroundStyle((tab == item || (tab == .logs && item == .connections)) ? Color.white : Color.primary.opacity(0.7))
                                 .background {
                                     if tab == item || (tab == .logs && item == .connections) {
@@ -204,7 +211,7 @@ struct CompanionNavigationBar: View {
                                             .matchedGeometryEffect(id: "activeTab", in: selection)
                                     }
                                 }
-                        }.buttonStyle(CompanionPressStyle()).accessibilityIdentifier("main-tab-" + item.rawValue)
+                        }.buttonStyle(CompanionPressStyle()).accessibilityIdentifier("main-tab-" + item.rawValue).accessibilityLabel(Text(LocalizedStringKey(item.rawValue)))
                             .accessibilityAddTraits((tab == item || (tab == .logs && item == .connections)) ? .isSelected : [])
                     }
 
@@ -408,7 +415,7 @@ private struct AdaptiveCompanionLayout<Content: View>: View {
     let showAppTabs: () -> Void
     @ViewBuilder var content: () -> Content
     private var tabs: [CompanionTab] {
-        model.navigationEnabled ? [.galaxy, .navigation, .connections] : [.galaxy, .connections]
+        CompanionTab.main(navigation: model.navigationEnabled)
     }
     @AppStorage(GalaxyToolbar.orderKey) private var toolbarOrder = ""
     private var railItems: [GalaxyBarItem] {
@@ -441,6 +448,7 @@ private struct AdaptiveCompanionLayout<Content: View>: View {
                         Menu {
                             Section("StarPilot BT") {
                                 Button("Show app tabs", systemImage: "square.grid.2x2", action: showAppTabs)
+                                Button("Car", systemImage: CompanionTab.car.icon) { select(.car) }
                                 if model.navigationEnabled {
                                     Button("Navigation", systemImage: CompanionTab.navigation.icon) { select(.navigation) }
                                 }

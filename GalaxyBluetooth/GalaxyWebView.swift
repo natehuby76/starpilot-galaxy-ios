@@ -119,6 +119,12 @@ final class GalaxyPageDiagnostics: ObservableObject {
         return StartupPage.url(base, for: id)
     }
 
+    func show(_ path: String) {
+        guard StartupPage.valid(path), path.hasPrefix("/") else { return }
+        guard mounted, let web = barWebView else { pendingStartupPage = path; return }
+        web.callAsyncJavaScript("location.hash = path", arguments: ["path": path], in: nil, in: .page, completionHandler: nil)
+    }
+
     func activate(_ item: GalaxyBarItem) {
         guard barItems.contains(item), !item.disabled else { return }
         if item.id == "theme", let dark = darkAppearance {

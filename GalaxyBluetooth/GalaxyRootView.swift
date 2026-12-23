@@ -58,7 +58,7 @@ struct GalaxyRootView: View {
             .background {
                 AppPageEdgeSwipes(enabled: !editorFocused && scenePhase == .active) { fromLeft in
                     let forward = layoutDirection == .rightToLeft ? fromLeft : !fromLeft
-                    let pages: [CompanionTab] = [.galaxy, .navigation, .connections].filter {
+                    let pages: [CompanionTab] = CompanionTab.main(navigation: true).filter {
                         ($0 != .galaxy || model.opened) && ($0 != .navigation || model.navigationEnabled)
                     }
                     guard let index = pages.firstIndex(of: page) else { return }
@@ -81,14 +81,8 @@ struct GalaxyRootView: View {
         if #available(iOS 27.1, *) { return DuoLayout.isEnabled }
         return false
     }
-    private var onGalaxyHome: Bool {
-        page == .galaxy && !editorFocused && !galaxyPage.stalled && galaxyPage.barItems.contains { $0.id == "home" && $0.selected }
-    }
     private var rootContent: some View {
         VStack(spacing: 0) {
-            if onGalaxyHome && homeLink.linked {
-                HouseCard { model.showHouse = true }.frame(maxWidth: 640).padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 8)
-            }
             ZStack {
                 if model.opened, let url = server.url {
                     GalaxyWebView(url: url, requestKey: server.localSecret, diagnostics: model.galaxyPage,
@@ -117,16 +111,18 @@ struct GalaxyRootView: View {
                 }
                 if model.navigationEnabled && page == .navigation {
                     NavigationHome(connection: model.navigationServices.connection, navigation: model.navigationServices.navigation, saved: model.navigationServices.saved, selectAppTab: select, submitReport: presentReport, close: { select(pageBeforeNavigation) }) { select(.connections) }
+                } else if page == .car {
+                    CarView(model: model, select: select)
                 } else if page == .logs {
                     DeveloperLogsView(model: model, log: model.connectionLog, back: { select(.connections) }, submitReport: presentReport)
                 } else if model.developerMode && (page == .live || page == .diagnostics) {
                     CompanionView(diagnostics: model.diagnostics)
-                } else if page == .connections || !model.opened {
+                } else if page == .connections || !model.opened && page != .car {
                     ConnectionSettingsView(model: model, returningFromGalaxy: hasVisitedGalaxy, select: select, submitReport: presentReport)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .bottom) {
-                    HomeOfferBanner(hidden: editorFocused).animation(motionDisabled ? nil : .snappy, value: homeLink.offer?.id)
+                    HomeOfferBanner(hidden: page == .car || editorFocused).animation(motionDisabled ? nil : .snappy, value: homeLink.offer?.id)
                 }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -183,7 +179,6 @@ struct GalaxyRootView: View {
         }) { capture in
             DiscordReportSheet(logs: capture.logs, captureLogs: captureReportLogs) { reportWasSent = true }
         }
-        .sheet(isPresented: $model.showHouse) { HouseSheet() }
         .sheet(isPresented: $model.showAudioPairing, onDismiss: { model.audioPairing.dismiss() }) {
             AudioPairingSheet(pairing: model.audioPairing, notifications: model.notificationSharing,
                               bluetoothConnected: model.bluetooth.connected, notificationsSupported: model.bluetooth.notificationBondSupported) { model.showAudioPairing = false }
@@ -225,11 +220,15 @@ struct GalaxyRootView: View {
                 model.tab = .navigation
                 return
             }
+            if let text = ProcessInfo.processInfo.environment["CAR_UI_FIXTURE"], let status = try? JSONDecoder().decode(CarStatus.self, from: Data(text.utf8)) {
+                CarStore.shared.preview(status)
+                model.tab = .car
+            }
             if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--preview-home"),
                let text = ProcessInfo.processInfo.environment["HOME_UI_FIXTURE"], let snapshot = try? JSONDecoder().decode(HomeSnapshot.self, from: Data(text.utf8)) {
                 homeLink.preview(snapshot)
                 let page = ProcessInfo.processInfo.arguments.dropFirst(index + 1).first
-                if page != "galaxy" { model.tab = .connections; model.showHouse = page != "settings"; return }
+                if page != "galaxy" { model.tab = page == "settings" ? .connections : .car }
             }
             if ProcessInfo.processInfo.arguments.contains("--preview-galaxy") {
                 if let fixture = ProcessInfo.processInfo.environment["GALAXY_UI_FIXTURE"] {
