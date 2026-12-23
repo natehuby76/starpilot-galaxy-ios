@@ -1,11 +1,10 @@
 import Foundation
 import MetricKit
 import UIKit
-import os
 
 // Keeps crash, hang and CPU-exception call stacks from MetricKit, plus a launch marker that
 // shows when the previous run ended while the app was in the foreground. Only stacks and
-// device, OS, build and playback resource details are stored.
+// device, OS and build details are stored.
 final class CrashCapture: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
     static let shared = CrashCapture()
     static let maximumTotalBytes = 4 * 1024 * 1024
@@ -23,17 +22,6 @@ final class CrashCapture: NSObject, MXMetricManagerSubscriber, @unchecked Sendab
         var boot: TimeInterval
         var os: String
         var carPlay: Bool? = nil
-        var phoneLiveSince: TimeInterval?
-        var availableMiB: [Int]?
-        var memoryWarnings: Int?
-
-        mutating func sampleLiveMemory() {
-            guard phoneLiveSince != nil else { return }
-            // Keep ten minutes of 15-second samples. Headroom is not app RSS.
-            var samples = availableMiB ?? []
-            samples.append(Int(os_proc_available_memory() / 1_048_576))
-            availableMiB = Array(samples.suffix(40))
-        }
     }
 
     private let queue = DispatchQueue(label: "crash-capture", qos: .utility)
@@ -75,9 +63,6 @@ final class CrashCapture: NSObject, MXMetricManagerSubscriber, @unchecked Sendab
         let payloads = MXMetricManager.shared.pastDiagnosticPayloads
         if !payloads.isEmpty { queue.async { self.store(payloads) } }
         let center = NotificationCenter.default
-        center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [weak self] _ in
-            self?.recordMemoryWarning()
-        }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in self?.mark("foreground") }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in self?.mark("background") }
         center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in self?.mark("terminated") }
@@ -97,16 +82,11 @@ final class CrashCapture: NSObject, MXMetricManagerSubscriber, @unchecked Sendab
             let seconds = Int(max(0, old.lastSeen - old.launchedAt))
             let summary = "previous run ended abnormally: build \(old.version) (\(old.build)), iOS \(old.os), up \(seconds)s, last seen \(Self.stamp(Date(timeIntervalSince1970: old.lastSeen))), carplay=\(old.carPlay ?? false), device restarted since=\(restarted)"
             previousRunSummary = summary
-            var record: [String: Any] = ["type": "previous-run-abnormal", "captured": Self.stamp(Date()), "appVersion": Self.version, "appBuild": Self.build,
+            write(record: ["type": "previous-run-abnormal", "captured": Self.stamp(Date()), "appVersion": Self.version, "appBuild": Self.build,
                            "previousVersion": old.version, "previousBuild": old.build, "previousOS": old.os,
                            "uptimeSeconds": seconds, "lastSeen": Self.stamp(Date(timeIntervalSince1970: old.lastSeen)),
-                           "deviceRestartedSince": restarted, "carPlay": old.carPlay ?? false, "exception": "none reported"]
-            if let start = old.phoneLiveSince {
-                record["phoneLiveSeconds"] = Int(max(0, old.lastSeen - start))
-                record["availableMemoryMiB"] = old.availableMiB ?? []
-                record["liveMemoryWarnings"] = old.memoryWarnings ?? 0
-            }
-            write(record: record, name: "\(Int(now))-previous-run-abnormal.json")
+                           "deviceRestartedSince": restarted, "carPlay": old.carPlay ?? false, "exception": "none reported"],
+                  name: "\(Int(now))-previous-run-abnormal.json")
         }
         phoneState = state
         marker = Marker(state: state, launchedAt: now, lastSeen: now, version: Self.version, build: Self.build, boot: boot,
@@ -117,7 +97,6 @@ final class CrashCapture: NSObject, MXMetricManagerSubscriber, @unchecked Sendab
         source.setEventHandler { [weak self] in
             guard let self, var current = self.marker, current.state == "foreground" else { return }
             current.lastSeen = Date().timeIntervalSince1970
-            current.sampleLiveMemory()
             self.marker = current
             self.saveMarker()
         }
@@ -132,24 +111,6 @@ final class CrashCapture: NSObject, MXMetricManagerSubscriber, @unchecked Sendab
 
     func setCarPlay(_ active: Bool) {
         queue.async { self.carPlayActive = active; self.refreshMarker() }
-    }
-
-    func setPhoneLiveView(_ active: Bool) {
-        queue.async {
-            self.marker?.phoneLiveSince = active ? Date().timeIntervalSince1970 : nil
-            self.marker?.availableMiB = nil
-            self.marker?.memoryWarnings = nil
-            self.marker?.sampleLiveMemory()
-            self.refreshMarker()
-        }
-    }
-
-    private func recordMemoryWarning() {
-        queue.async {
-            guard let current = self.marker, current.phoneLiveSince != nil else { return }
-            self.marker?.memoryWarnings = (current.memoryWarnings ?? 0) + 1
-            self.refreshMarker()
-        }
     }
 
     private func refreshMarker() {

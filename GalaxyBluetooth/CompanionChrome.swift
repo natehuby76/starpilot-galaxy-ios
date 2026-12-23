@@ -61,6 +61,7 @@ struct GalaxyPillButton: View {
                     Text(verbatim: item.label)
                         .font(.caption.weight(.medium))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
             }
             .padding(.vertical, 9)
@@ -323,21 +324,6 @@ struct CompactConnectionStatus: View {
     }
 }
 
-struct CompanionTopBackdrop: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        Rectangle()
-            .fill(reduceTransparency ? AnyShapeStyle(Color(uiColor: .systemBackground)) : AnyShapeStyle(.ultraThinMaterial))
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.65),
-                                         .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-            .padding(.bottom, -16)
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
 struct FloatingGalaxyGlass: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var scheme
@@ -348,11 +334,9 @@ struct FloatingGalaxyGlass: ViewModifier {
             if reduceTransparency {
                 content.background(Color(uiColor: .secondarySystemBackground), in: shape)
             } else if #available(iOS 26.0, *) {
-                content.background(Color(uiColor: .systemBackground).opacity(0.4), in: shape)
-                    .glassEffect(.regular.tint(.purple.opacity(0.08)).interactive(), in: shape)
+                content.glassEffect(.regular.tint(.purple.opacity(0.08)).interactive(), in: shape)
             } else {
-                content.background(Color(uiColor: .systemBackground).opacity(0.5), in: shape)
-                    .background(.regularMaterial, in: shape)
+                content.background(.thinMaterial, in: shape)
             }
         }
         .overlay {
@@ -513,7 +497,6 @@ private struct AdaptiveConnectionStatus: View {
                 }
             }
             .padding(20)
-            .tint(StarPilotTheme.readable)
             .fixedSize()
             .presentationCompactAdaptation(.popover)
         }

@@ -34,8 +34,6 @@ import Foundation
         let settings = try String(contentsOfFile: "tests/Fixtures/GalaxyWeb/js/settings.js", encoding: .utf8)
         let adaptedSettings = LoopbackServer.nativeReadDeadlines(settings, asset: "js/settings.js")
         precondition(adaptedSettings.contains("? (saving ? 15000 : 20000) : 4000"), "Bluetooth saves need room behind queued reads")
-        precondition(adaptedSettings.contains("this.error ? 3000 : globalThis.__galaxyBluetooth && this.page !== \"sentry\" ? 15000 : 1500)"),
-                     "An open settings page must refresh slowly over Bluetooth")
         let transport = OfflineTransport()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -74,8 +74,12 @@ final class LoopbackServer: ObservableObject {
           const [kind, key] = choice.split(':');
           if (kind === 'toggle') this.open(key);
           else {
+            const category = this.categories?.find(item => item.id === key || item.groups?.includes(key));
             const section = this.sections.find(item => item.id === key);
-            if (section) this.selectSection(section);
+            if (category && this.selectCategory) {
+              this.selectCategory(category);
+              if (category.groups.includes(key)) this.state.openControlSection = key;
+            } else if (section) this.selectSection(section);
           }
         };
       }
@@ -90,6 +94,7 @@ final class LoopbackServer: ObservableObject {
         add(item.path, item.name);
         tools(item.children);
       } };
+      if (typeof NAV !== 'undefined') for (const item of NAV) add(item.path, item.name);
       tools(startupApp.visibleTools);
       const title = key => key.split(/[\\/_-]/).filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
       const settings = await import('./settings.js');
@@ -357,14 +362,16 @@ final class LoopbackServer: ObservableObject {
             const data = await Promise.race([read, expired])
             if (!current()) return
             if (!data) { failed++; break }
-            const section = PAGE_SECTIONS.get(page.split('/')[0]) || 'Toggles'
+            const section = PAGE_SECTIONS.get(page) || PAGE_SECTIONS.get(page.split('/')[0]) || 'Toggles'
             for (const row of data.rows) {
               if (typeof row?.label !== 'string' || !row.label) continue
               if (typeof row.page === 'string' && row.page && !seen.has(row.page) && seen.size < 64) {
                 seen.add(row.page); queue.push(row.page)
               }
               if (row.page || isPipCropRow(row)) continue
-              this.entries.push({ page, label: row.label, title: data.title, section,
+              this.entries.push({ page, label: row.label, title: data.title, section, level: row.level, levels: row.levels,
+                ...(typeof settingsPath === 'function' ? { path: settingsPath(page), kind: 'Setting' } : { kind: 'Toggle' }),
+                context: `${section} · ${data.title}`,
                 search: searchable(row, data.title, section) })
             }
           } catch {
@@ -412,10 +419,6 @@ final class LoopbackServer: ObservableObject {
         if asset == "js/snapshot-feed.js" {
             adapted = adapted.replacingOccurrences(of: "interval: this.constructor.interval,", with:
                 "interval: globalThis.__galaxyBluetooth && this.constructor.subject !== 'device state' ? Math.max(15000, this.constructor.interval) : this.constructor.interval,")
-        }
-        if asset == "js/settings.js", source.contains("scheduleParkedRefresh() {") {
-            adapted = adapted.replacingOccurrences(of: " : 1500)", with:
-                " : globalThis.__galaxyBluetooth && this.page !== \"sentry\" ? 15000 : 1500)")
         }
         return adapted
     }

@@ -35,9 +35,6 @@ probe claim-transport-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/PairingCo
 python3 tests/extract_carplay_navigation.py "$test_dir/NavigationProbe.swift"
 probe carplay-navigation-tests "$test_dir/NavigationProbe.swift"
 
-python3 tests/extract_carplay_video.py "$test_dir/CarPlayVideoProbe.swift"
-probe carplay-video-tests "$test_dir/CarPlayVideoProbe.swift"
-
 python3 tests/extract_discovery_lifecycle.py "$test_dir/DiscoveryLifecycle.swift"
 probe discovery-lifecycle-tests "$test_dir/DiscoveryLifecycle.swift"
 
@@ -51,11 +48,9 @@ probe bluetooth-setup-tests "$test_dir/BluetoothSetupProbe.swift"
 python3 tests/extract_bluetooth_reconnect.py "$test_dir/BluetoothReconnectProbe.swift"
 probe bluetooth-reconnect-tests "$test_dir/BluetoothReconnectProbe.swift"
 
-probe road-mask-tests GalaxyBluetooth/RoadMask.swift tests/RoadMaskRegression.swift
 probe read-cache-tests GalaxyBluetooth/GalaxyRequestTransport.swift tests/GalaxyReadCacheRegression.swift
 
 probe audio-pairing-tests GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/AudioPairing.swift tests/AudioPairingRegression.swift
-probe notification-sharing-tests GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/NotificationSharing.swift tests/NotificationSharingRegression.swift
 probe phone-location-tests GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/PhoneLocation.swift tests/PhoneLocationRegression.swift
 probe lan-pairing-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/GalaxyRequestTransport.swift tests/LANPairingRegression.swift
 

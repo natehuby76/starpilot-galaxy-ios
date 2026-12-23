@@ -82,7 +82,9 @@ final class IntegrationUITests: XCTestCase {
         app.buttons["App"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Your comma"].waitForExistence(timeout: 8))
     }
-    private func launchGalaxyFixture(_ app: XCUIApplication, motionEnabled: Bool = true, expanded: Bool = true) {
+    private func launchGalaxyFixture(_ app: XCUIApplication, motionEnabled: Bool = true, expanded: Bool = true, newMenu: Bool = false) {
+        let middle = newMenu ? "Controls</button><button><i class=\"bi-signpost-split\"></i>Navigation</button><button><i class=\"bi-arrow-repeat\"></i>Updates</button>"
+            : "Toggles</button><button><i class=\"bi-tools\"></i>Tools</button>"
         app.launchArguments = ["--preview-galaxy", "-galaxy.galacticalAnimations", motionEnabled ? "YES" : "NO",
                                "-galaxy.app.expandedGalaxyView", expanded ? "YES" : "NO"]
         app.launchEnvironment["GALAXY_UI_FIXTURE"] = """
@@ -93,13 +95,30 @@ final class IntegrationUITests: XCTestCase {
         <button class="gx-theme-toggle">Theme</button><button class="gx-appbar__menu">Menu</button></header>
         <main class="gx-content"><h1>Galaxy layout preview</h1><p id="selection">Home selected</p></main>
         <nav class="blur-nav"><button aria-current="page"><i class="bi-house-fill"></i>Home</button>
-        <button><i class="bi-toggle-on"></i>Toggles</button><button><i class="bi-tools"></i>Tools</button>
+        <button><i class="bi-toggle-on"></i>\(middle)
         <button><i class="bi-camera-reels"></i>Routes</button></nav></div></div>
         <script>document.querySelector('nav').onclick=e=>{const b=e.target.closest('button');if(b){
         document.querySelector('[aria-current]')?.removeAttribute('aria-current');b.setAttribute('aria-current','page');
         document.getElementById('selection').textContent=b.textContent+' selected';}};</script>
         """
         app.launch()
+    }
+
+    func testFiveTabGalaxyMenu() {
+        let app = XCUIApplication()
+        XCUIDevice.shared.orientation = .portrait
+        launchGalaxyFixture(app, newMenu: true)
+        for (id, label) in [("toggles", "Controls"), ("navigation", "Navigation"), ("updates", "Updates"), ("routes", "Routes"), ("home", "Home")] {
+            let button = app.buttons["galaxy-pill-" + id]
+            XCTAssertTrue(button.waitForExistence(timeout: 30), app.debugDescription)
+            XCTAssertTrue(button.isHittable, button.debugDescription)
+            button.tap()
+            XCTAssertTrue(app.webViews.staticTexts[label + " selected"].waitForExistence(timeout: 8))
+        }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Five tab Galaxy menu"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     func testClassicGalaxyLayout() {

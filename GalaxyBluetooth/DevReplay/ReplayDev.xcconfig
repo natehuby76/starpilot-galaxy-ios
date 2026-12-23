@@ -1,3 +1,0 @@
-// Explicit xcodebuild -xcconfig override for isolated development builds only.
-// No project configuration inherits this file.
-SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) DEV_REPLAY

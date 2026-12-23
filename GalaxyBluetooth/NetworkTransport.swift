@@ -13,8 +13,6 @@ private func galaxyMediaHeaders(_ response: HTTPURLResponse) -> [String: String]
 }
 
 private func galaxyRequestTimeout(method: String, path: String) -> TimeInterval {
-    // The system snapshot alone can take eight seconds before compression and transfer.
-    if method == "GET", path == "/api/starport/logs/bundle" { return 45 }
     // The parked snapshot worker allows up to 24 seconds for the cabin camera.
     if method == "POST", path == "/api/sentry/notifications/photo-test" { return 35 }
     // Preparing the first recording range on comma can take up to 30 seconds.
@@ -179,26 +177,14 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
               let url = TunnelTransport.endpoint(text) else { return nil }
         return persistentIdentity(url: url)
     }
-    // Comma's own saved identifier survives restarts without a paired tunnel.
-    static func deviceIdentity(_ data: Data) -> String? {
-        guard deviceID(data) != nil,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let value = json["device"] as? String,
-              value.count == 32, value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
-        return "device:" + value
-    }
     static func persistentIdentity(url: URL) -> String {
         "galaxy:" + SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
     }
-    static func matches(_ expected: String?, runtime: String, persistent: String?, device: String? = nil) -> Bool {
+    static func matches(_ expected: String?, runtime: String, persistent: String?) -> Bool {
         guard let expected else { return true }
-        if expected.hasPrefix("galaxy:") { return expected == persistent }
-        if expected.hasPrefix("device:") { return expected == device }
-        return expected == runtime
+        return expected.hasPrefix("galaxy:") ? expected == persistent : expected == runtime
     }
     private(set) var pairingIdentityMismatch = false
-    // The saved pin can neither be confirmed nor refuted by this comma, such as a runtime pin after a restart.
-    private(set) var savedIdentityUnverifiable = false
     func bind(to identity: String?) {
         if expectedDeviceID != identity { expectedDeviceID = identity; invalidate(reason: "Paired comma identity changed") }
     }
@@ -215,7 +201,6 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
         firstContactProbe = !connected
         defer { firstContactProbe = false }
         pairingIdentityMismatch = false
-        savedIdentityUnverifiable = false
         let expectedGeneration = generation
         probeNumber += 1
         let attempt = probeNumber, started = ProcessInfo.processInfo.systemUptime
@@ -232,7 +217,6 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
             guard !Task.isCancelled, expectedGeneration == generation else { return false }
             if sampleProbe || response.statusCode != 200 { onDiagnostic?("LAN probe \(attempt) runtime response: \(Self.responseDiagnostic(data, response))") }
             let runtime = Self.deviceID(data)
-            let device = Self.deviceIdentity(data)
             var persistent: String?
             if response.statusCode == 200, runtime != nil {
                 do {
@@ -245,17 +229,17 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
                     onDiagnostic?("LAN persistent identity request failed: \(Self.failureCode(error)); cancelled=\(Task.isCancelled)")
                 }
             }
-            let identity = persistent ?? device ?? runtime
-            if sampleProbe { onDiagnostic?("LAN identity check: runtime=\(runtime != nil); persistent=\(persistent != nil); device=\(device != nil); saved=\(expectedDeviceID != nil); matches=\(runtime.map { Self.matches(expectedDeviceID, runtime: $0, persistent: persistent, device: device) } ?? false)") }
+            let identity = persistent ?? runtime
+            if sampleProbe { onDiagnostic?("LAN identity check: runtime=\(runtime != nil); persistent=\(persistent != nil); saved=\(expectedDeviceID != nil); matches=\(runtime.map { Self.matches(expectedDeviceID, runtime: $0, persistent: persistent) } ?? false)") }
             let available = response.statusCode == 200 && runtime != nil
-                && Self.matches(expectedDeviceID, runtime: runtime ?? "", persistent: persistent, device: device)
+                && Self.matches(expectedDeviceID, runtime: runtime ?? "", persistent: persistent)
             guard !Task.isCancelled, expectedGeneration == generation else { return false }
             let changed = connected != available
             connected = available
             verifiedDeviceID = available ? identity : nil
             if available {
-                if let stable = persistent ?? device, expectedDeviceID != stable {
-                    expectedDeviceID = stable
+                if let persistent, expectedDeviceID != persistent {
+                    expectedDeviceID = persistent
                     onEvent?("Saved persistent comma identity")
                 }
                 status = "Local comma verified."
@@ -267,13 +251,11 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
                 onEvent?("Comma identity verification unavailable: stable identity missing; saved identity preserved")
             }
             else {
-                pairingIdentityMismatch = (expectedDeviceID?.hasPrefix("galaxy:") == true && persistent != nil && persistent != expectedDeviceID)
-                    || (expectedDeviceID?.hasPrefix("device:") == true && device != nil && device != expectedDeviceID)
-                savedIdentityUnverifiable = !pairingIdentityMismatch
+                pairingIdentityMismatch = expectedDeviceID?.hasPrefix("galaxy:") == true && persistent != nil && persistent != expectedDeviceID
                 status = pairingIdentityMismatch
                     ? "This address belongs to a different pairing identity. Select your comma on the App tab to verify it."
-                    : "Couldn’t verify the saved comma. Select your comma on the App tab to confirm it."
-                onEvent?("Comma identity mismatch: saved=\(expectedDeviceID ?? "none"); received=\(identity ?? "none"). A pin that this comma cannot confirm needs Bluetooth verification or explicit selection.")
+                    : "Couldn’t verify the saved comma. Reconnect Bluetooth to confirm its identity."
+                onEvent?("Comma identity mismatch: saved=\(expectedDeviceID ?? "none"); received=\(identity ?? "none"). A legacy runtime pin needs Bluetooth verification or explicit local-only selection after a restart.")
             }
             if changed || !available { onEvent?(available ? "LAN probe succeeded; comma identity verified" : "LAN probe rejected: " + status) }
         } catch {
@@ -388,21 +370,6 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
             return result
         }
         throw BridgeError.message("Galaxy session expired. Reconnect to comma.")
-    }
-
-    func carPlayLiveRequest() async throws -> URLRequest {
-        guard connected, let endpoint else { throw URLError(.notConnectedToInternet) }
-        let original = generation
-        let usedCookie = try await sessionCookie(endpoint: endpoint, generation: original)
-        try Task.checkCancellation()
-        guard connected, generation == original, self.endpoint == endpoint else { throw CancellationError() }
-        var request = URLRequest(url: endpoint.appendingPathComponent("api/companion/carplay-live"))
-        request.timeoutInterval = 60
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.allowsCellularAccess = false
-        request.setValue(usedCookie, forHTTPHeaderField: "Cookie")
-        request.setValue("application/x-starpilot-h264", forHTTPHeaderField: "Accept")
-        return request
     }
 
     func page(path: String) async throws -> BridgeResponse {
@@ -709,8 +676,7 @@ final class TunnelTransport: ObservableObject, GalaxyRequestTransport {
             let persistent = LANTransport.persistentIdentity(url: Self.endpoint(credential.url)!)
             let savedCredentialMatches = !credential.deviceID.hasPrefix("galaxy:") || credential.deviceID == persistent
             let runtime = LANTransport.deviceID(data)
-            let device = LANTransport.deviceIdentity(data)
-            let savedDeviceMatches = runtime.map { LANTransport.matches(expectedDeviceID, runtime: $0, persistent: persistent, device: device) } ?? false
+            let savedDeviceMatches = runtime.map { LANTransport.matches(expectedDeviceID, runtime: $0, persistent: persistent) } ?? false
             if response.statusCode == 200 {
             onDiagnostic?("Tunnel identity check: valid runtime=\(runtime != nil); saved credential matches URL=\(savedCredentialMatches); saved comma matches=\(savedDeviceMatches); legacy identity=\(!credential.deviceID.isEmpty && !credential.deviceID.hasPrefix("galaxy:"))")
             } else {
@@ -719,7 +685,7 @@ final class TunnelTransport: ObservableObject, GalaxyRequestTransport {
             guard response.statusCode == 200, let runtime,
                   // The authenticated, fixed tunnel URL identifies the saved tunnel across restarts.
                   (!credential.deviceID.hasPrefix("galaxy:") || credential.deviceID == persistent),
-                  (LANTransport.matches(expectedDeviceID, runtime: runtime, persistent: persistent, device: device)
+                  (LANTransport.matches(expectedDeviceID, runtime: runtime, persistent: persistent)
                    || (expectedDeviceID == credential.deviceID && !credential.deviceID.isEmpty && !credential.deviceID.hasPrefix("galaxy:"))) else {
                 let reason: String
                 if Self.requiresLogin(response) {

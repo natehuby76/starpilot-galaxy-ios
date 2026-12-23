@@ -8,7 +8,6 @@ struct NavigationHome: View {
     @ObservedObject private var calendar = CalendarPlaces.shared
     let selectAppTab: (CompanionTab) -> Void
     let submitReport: () -> Void
-    let close: () -> Void
     let openSettings: () -> Void
 
     @AppStorage(NavigationDistanceUnits.key) private var units = NavigationDistanceUnits.system
@@ -19,11 +18,8 @@ struct NavigationHome: View {
     @AppStorage(NavigationMapPreference.tokenKey) private var publicToken = ""
     @AppStorage(NavigationMapPreference.promptedKey) private var mapSetupSeen = false
     @State private var showMapSetup = false
-    @AppStorage(NavigationModel.phoneOnlyKey) private var phoneOnly = false
     @AppStorage(CalendarPlaces.enabledKey) private var calendarEnabled = false
     @AppStorage(CalendarPlaces.promptHiddenKey) private var calendarPromptHidden = false
-    @AppStorage(CommaSetupState.key) private var commaSetup = CommaSetupState.unknown.rawValue
-    @State private var showCommaSetup = false
     @State private var tokenEntry = ""
     @FocusState private var searchFocused: Bool
     @State private var query = ""
@@ -36,8 +32,6 @@ struct NavigationHome: View {
     @State private var destinationHeaderHeight: CGFloat = 60
     @State private var itineraryHeight: CGFloat = 50
     @State private var startActionHeight: CGFloat = 88
-    @State private var searchFieldHeight: CGFloat = 56
-    @State private var savedContentHeight: CGFloat = 220
     @State private var auxiliarySearch: PlaceSearchPurpose?
     @State private var markerPerspective = DriveMarkerPerspective()
     @State private var headerBottom: CGFloat = 0
@@ -71,7 +65,7 @@ struct NavigationHome: View {
                 }
             }
         }
-        .tint(StarPilotTheme.readable)
+        .tint(StarPilotTheme.guidance)
         .onChange(of: query) { _, text in
             if searchingPlaces { navigation.suggest(text, choosingStart: false) }
         }
@@ -123,96 +117,6 @@ struct NavigationHome: View {
             }
         }
         .sheet(isPresented: $showNavigationSettings) { NavigationMapSettings(model: connection.app) }
-        .sheet(isPresented: $showCommaSetup) { commaSetupSteps }
-        .task(id: "\(phoneOnly)|\(connection.connected)|\(connection.session)") { await checkCommaSetup() }
-    }
-
-    private var setupState: CommaSetupState { CommaSetupState(rawValue: commaSetup) ?? .unknown }
-
-    @MainActor private func checkCommaSetup() async {
-        guard !phoneOnly, connection.connected else { return }
-        let session = connection.session
-        guard (try? await connection.ensureDeviceIdentity()) != nil, connection.session == session,
-              let reply = try? await connection.transport.request(path: "/api/navigation/status", method: "GET", headers: [:], body: Data()),
-              !Task.isCancelled, connection.session == session, reply.status == 200,
-              let status = try? JSONDecoder().decode(CommaSetupState.Status.self, from: reply.bodyData) else { return }
-        commaSetup = CommaSetupState(status).rawValue
-    }
-
-    @ViewBuilder private var commaSetupCard: some View {
-        let neverConnected = setupState == .unknown && !connection.connected
-        if !phoneOnly, setupState.needsSetup || neverConnected {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(neverConnected ? "Connect your comma to use navigation" : "Finish navigation setup on your comma",
-                      systemImage: neverConnected ? "antenna.radiowaves.left.and.right" : "exclamationmark.triangle.fill")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
-                Text(neverConnected ? "Galaxy sends destinations to your comma. Connect it on the App tab, then Galaxy checks its navigation setup."
-                     : setupState == .needsKey ? "Your comma needs a Mapbox key before it can search places or plan routes."
-                     : "Navigation is turned off on your comma.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                HStack(spacing: 10) {
-                    if neverConnected {
-                        Button("Connect comma", action: openSettings).buttonStyle(.borderedProminent).tint(StarPilotTheme.accent)
-                    } else {
-                        Button("Show me how") { showCommaSetup = true }.buttonStyle(.borderedProminent).tint(StarPilotTheme.accent)
-                    }
-                    Button("Use iPhone only") { phoneOnly = true }.buttonStyle(.bordered).tint(.primary)
-                }.font(.subheadline.weight(.semibold))
-            }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("comma-setup-card")
-        }
-    }
-
-    private var commaSetupSteps: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text("Park, then open Galaxy on your comma and go to **Navigation & Maps › Setup**.")
-                } header: { Text("On your comma") }
-                Section {
-                    Label {
-                        VStack(alignment: .leading, spacing: 4) {
-                            if setupState == .off {
-                                Text("Turn navigation on").font(.headline)
-                                Text("Your Mapbox key is saved. Turn on the **Navigation** switch at the top of the page.")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            } else {
-                                Text("Add your Mapbox key").font(.headline)
-                                Text("Paste your public token (it starts with pk.) and tap **Save and enable**. This also turns navigation on. Get a free token at console.mapbox.com.")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                    } icon: { Image(systemName: "1.circle.fill").foregroundStyle(StarPilotTheme.accent) }
-                    Label {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Recommended: use Google for directions").font(.headline)
-                            Text("Add a Google key, tap **Test key**, then set **Directions** to Google. You get live-traffic routes and better place search. Your comma falls back to Mapbox on its own if Google can’t answer.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    } icon: { Image(systemName: "2.circle.fill").foregroundStyle(StarPilotTheme.accent) }
-                    Label {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Optional: download offline maps").font(.headline)
-                            Text("Under **Navigation & Maps › Offline Maps**, choose your region while parked.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    } icon: { Image(systemName: "3.circle.fill").foregroundStyle(StarPilotTheme.accent) }
-                } header: { Text("Steps") }
-                Section {
-                    Button("Check again") { Task { await checkCommaSetup(); if !setupState.needsSetup { showCommaSetup = false } } }
-                        .disabled(!connection.connected)
-                    Button("Use iPhone-only directions instead") { phoneOnly = true; showCommaSetup = false }
-                } footer: {
-                    Text(connection.connected ? "When you’re done, tap Check again." : "Connect to your comma to check again.")
-                }
-            }
-            .tint(StarPilotTheme.accent)
-            .navigationTitle("Set up comma navigation").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showCommaSetup = false } } }
-        }
     }
 
     private var mapSetup: some View {
@@ -244,27 +148,19 @@ struct NavigationHome: View {
                 } header: { Text("Use a token from your Mapbox account") } footer: { Text("You can revisit map setup in Navigation settings.") }
             }
             .navigationTitle("Choose your map").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", action: close).accessibilityIdentifier("map-setup-close") } }
         }
     }
 
     private func plannerHeight(_ available: CGFloat, wide: Bool) -> CGFloat {
         if searchingPlaces { return min(available * (wide ? 0.95 : 0.78), 490) }
-        let accessible = typeSize.isAccessibilitySize
-        let routeFit = 20 + destinationHeaderHeight + itineraryHeight + startActionHeight
-        if collapsed {
-            return navigation.destination == nil ? max(accessible ? 170 : 128, 70 + searchFieldHeight) : max(89, 20 + destinationHeaderHeight)
+        if collapsed { return typeSize.isAccessibilitySize ? 170 : (navigation.destination == nil ? 128 : 89) }
+        if navigation.destination != nil, navigation.sendToComma, !expanded {
+            return min(available - 16, 20 + destinationHeaderHeight + itineraryHeight + startActionHeight)
         }
-        if navigation.destination != nil, navigation.sendToComma, !expanded { return min(available - 16, routeFit) }
         if wide && (expanded || navigation.destination != nil) { return min(available - 16, 490) }
-        if expanded { return available * 0.78 }
-        if navigation.destination != nil {
-            let base = accessible ? available * 0.78 : min(available * 0.62, 364)
-            return typeSize > .large ? max(base, min(accessible ? available - 16 : available * 0.75, routeFit)) : base
-        }
-        if accessible { return available * 0.78 }
-        let base = min(available * 0.49, saved.recentDestinations.isEmpty ? 260 : 310)
-        return max(base, min(available * 0.62, 20 + searchFieldHeight + savedContentHeight))
+        if expanded || typeSize.isAccessibilitySize { return available * 0.78 }
+        let preview = navigation.destination != nil
+        return min(available * (preview ? 0.62 : 0.49), preview ? 364 : (saved.recentDestinations.isEmpty ? 260 : 310))
     }
 
     private var map: some View {
@@ -330,13 +226,11 @@ struct NavigationHome: View {
                     Divider()
                     RouteStartAction(navigation: navigation, connection: connection)
                         .buttonStyle(NavigationRouteButtonStyle())
-                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 16).padding(.vertical, 9)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { startActionHeight = $0 }
                 }
             } else {
                 searchField
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { searchFieldHeight = $0 }
                 if collapsed && !searchingPlaces {
                     Button {
                         collapsed = false
@@ -350,14 +244,12 @@ struct NavigationHome: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            if !searchingPlaces { commaSetupCard }
                             alerts
                             if searchingPlaces && !query.isEmpty { searchResults }
                             else { savedPlaces }
                             QueuedPlaceStatus()
                             messages
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !searchingPlaces { savedContentHeight = $0 } }
                     }
                     .scrollDismissesKeyboard(.interactively)
                 }
@@ -386,7 +278,7 @@ struct NavigationHome: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(StarPilotTheme.readable)
+                Image(systemName: "magnifyingglass").foregroundStyle(StarPilotTheme.guidance)
                 TextField("Where to?", text: $query)
                     .font(.headline).focused($searchFocused).submitLabel(.search)
                     .accessibilityLabel("Search places or addresses").accessibilityIdentifier("map-search")
@@ -422,13 +314,13 @@ struct NavigationHome: View {
 
     private func placeRow(_ title: String, subtitle: String, symbol: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).accessibilityHidden(true).frame(width: 28).foregroundStyle(StarPilotTheme.readable)
+            Image(systemName: symbol).accessibilityHidden(true).frame(width: 28).foregroundStyle(StarPilotTheme.guidance)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline).foregroundStyle(Color.primary).lineLimit(2)
-                if !subtitle.isEmpty { Text(subtitle).font(.subheadline).foregroundStyle(StarPilotTheme.readableSecondary).lineLimit(2) }
+                Text(title).font(.headline).foregroundStyle(.primary).lineLimit(2)
+                if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(StarPilotTheme.readableSecondary)
+            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
         }.frame(minHeight: 44).contentShape(Rectangle())
     }
 
@@ -507,7 +399,7 @@ struct NavigationHome: View {
 
     private func chip(_ title: String, symbol: String) -> some View {
         Label(title, systemImage: symbol).font(.subheadline.weight(.semibold))
-            .foregroundStyle(StarPilotTheme.readable).padding(.horizontal, 12).frame(minHeight: 44)
+            .foregroundStyle(StarPilotTheme.guidance).padding(.horizontal, 12).frame(minHeight: 44)
             .background(StarPilotTheme.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 13))
     }
 
@@ -525,27 +417,19 @@ struct NavigationHome: View {
     }
 
     private func destinationHeader(_ place: NavigationPlace) -> some View {
-        let icon = Image(systemName: "mappin.and.ellipse").accessibilityHidden(true).font(.title3.weight(.semibold))
-            .foregroundStyle(.white).frame(width: 42, height: 42)
-            .background(StarPilotTheme.guidance.gradient, in: RoundedRectangle(cornerRadius: 14))
-        let title = VStack(alignment: .leading, spacing: 2) {
-            Text(place.name).font(StarPilotTheme.title(21)).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
-            if !place.address.isEmpty {
-                Text(place.address).font(.subheadline).foregroundStyle(StarPilotTheme.readableSecondary).lineLimit(2)
+        HStack(spacing: 12) {
+            Image(systemName: "mappin.and.ellipse").accessibilityHidden(true).font(.title3.weight(.semibold))
+                .foregroundStyle(.white).frame(width: 42, height: 42)
+                .background(StarPilotTheme.guidance.gradient, in: RoundedRectangle(cornerRadius: 14))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(place.name).font(StarPilotTheme.title(21)).lineLimit(2)
+                if !place.address.isEmpty { Text(place.address).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
-        }
-        let close = Button { navigation.clearPreview(); collapsed = false; expanded = false } label: {
-            Image(systemName: "xmark").font(.subheadline.bold()).frame(width: 44, height: 44)
-        }.disabled(navigation.busy).accessibilityLabel("Close destination")
-        return Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 12) { icon; Spacer(minLength: 0); options; close }
-                    title
-                }
-            } else {
-                HStack(spacing: 12) { icon; title; Spacer(minLength: 0); options; close }
-            }
+            Spacer(minLength: 0)
+            options
+            Button { navigation.clearPreview(); collapsed = false; expanded = false } label: {
+                Image(systemName: "xmark").font(.subheadline.bold()).frame(width: 44, height: 44)
+            }.disabled(navigation.busy).accessibilityLabel("Close destination")
         }.padding(.horizontal, 16).padding(.vertical, 6)
     }
 
@@ -581,18 +465,18 @@ struct NavigationHome: View {
                 Button { navigation.chooseRoute(index) } label: {
                     HStack(spacing: 12) {
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
-                            .foregroundStyle(selected ? StarPilotTheme.readable : Color.secondary)
+                            .foregroundStyle(selected ? StarPilotTheme.guidance : Color.secondary)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(NavigationDuration.text(route.expectedTravelTime)).font(.title3.bold()).monospacedDigit()
                             Text([units.text(route.distance), route.name].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.subheadline).foregroundStyle(StarPilotTheme.readableSecondary)
+                                .font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
                     }
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(selected ? StarPilotTheme.readable.opacity(0.16) : Color(uiColor: .secondarySystemBackground).opacity(0.7),
+                    .background(selected ? StarPilotTheme.accent.opacity(0.12) : Color(uiColor: .secondarySystemBackground),
                                 in: RoundedRectangle(cornerRadius: 14))
-                    .overlay { if selected { RoundedRectangle(cornerRadius: 14).strokeBorder(StarPilotTheme.readable, lineWidth: 1.5) } }
+                    .overlay { if selected { RoundedRectangle(cornerRadius: 14).strokeBorder(StarPilotTheme.guidance, lineWidth: 1.5) } }
                 }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("phone-route-\(index)")
             }
@@ -620,7 +504,7 @@ struct NavigationHome: View {
                             if navigation.usingComma && !navigation.commaFeedReady {
                                 Text("Awaiting guidance").font(.headline)
                             } else {
-                                let eta = Date().addingTimeInterval(ceil(navigation.remainingTime / 60) * 60).formatted(date: .omitted, time: .shortened)
+                                let eta = Date().addingTimeInterval(navigation.remainingTime).formatted(date: .omitted, time: .shortened)
                                 Text("Arrive \(eta)").font(StarPilotTheme.title(22)).monospacedDigit()
                                 Text("\(NavigationDuration.text(navigation.remainingTime)) · \(units.text(navigation.remainingDistance))")
                                     .font(.subheadline.weight(.medium)).foregroundStyle(.primary.opacity(0.82)).monospacedDigit()
@@ -644,6 +528,7 @@ struct NavigationHome: View {
                     messages
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: 440)
+                .background(Color(uiColor: .systemBackground).opacity(0.09), in: RoundedRectangle(cornerRadius: 24))
                 .modifier(NavigationMapGlass(radius: 24))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tripFrame = $0 }
                 .overlay(alignment: .top) { TripBarFollowMarker(markerPerspective: markerPerspective, navigation: navigation) }
@@ -707,8 +592,7 @@ struct NavigationHome: View {
             Button("Reset navigation", systemImage: "arrow.counterclockwise", role: .destructive) {
                 Task { await connection.app.navigationServices.resetNavigation() }
             }
-        } label: { Image(systemName: "ellipsis").foregroundStyle(StarPilotTheme.readable).frame(width: 44, height: 44) }
-        .tint(Color.primary)
+        } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
         .accessibilityLabel("Navigation options")
     }
 
@@ -784,11 +668,9 @@ private struct NavigationMapGlass: ViewModifier {
         if reduceTransparency {
             content.background(Color(uiColor: .secondarySystemBackground), in: shape)
         } else if #available(iOS 26.0, *) {
-            content.background(Color(uiColor: .systemBackground).opacity(0.5), in: shape)
-                .glassEffect(.regular.tint(Color(uiColor: .systemBackground).opacity(0.35)), in: shape)
+            content.glassEffect(.regular, in: shape)
         } else {
-            content.background(Color(uiColor: .systemBackground).opacity(0.7), in: shape)
-                .background(.regularMaterial, in: shape)
+            content.background(.thinMaterial, in: shape)
         }
     }
 }
@@ -806,17 +688,4 @@ private struct NavigationRouteButtonStyle: ButtonStyle {
         .background(StarPilotTheme.guidance.gradient, in: RoundedRectangle(cornerRadius: 15))
         .opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.55)
     }
-}
-
-enum CommaSetupState: String {
-    case unknown, ready, off, needsKey
-    static let key = "navigation.commaSetupState"
-
-    struct Status: Decodable { let enabled: Bool; let hasKey: Bool }
-
-    init(_ status: Status) {
-        self = !status.hasKey ? .needsKey : status.enabled ? .ready : .off
-    }
-
-    var needsSetup: Bool { self == .off || self == .needsKey }
 }

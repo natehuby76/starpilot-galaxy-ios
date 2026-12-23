@@ -14,30 +14,19 @@ struct ConnectionSettingsView: View {
     @ObservedObject var audio: AudioPairing
     @ObservedObject private var sentry = SentryPush.shared
     @ObservedObject private var homeLink = HomeLinkStore.shared
-    @ObservedObject private var offload = DetectorOffloadService.shared
-    @ObservedObject private var detectorModels = DetectorModelStore.shared
-    #if DEV_REPLAY
-    @State private var showDevReplay = false
-    #endif
-    @State private var showDetectorModels = false
-    @AppStorage("galaxy.app.offloadHostOverride") private var offloadHostOverride = ""
     @AppStorage(ShareGroup.sentryPreviewCameraKey, store: UserDefaults(suiteName: ShareGroup.id))
     private var sentryPreviewCamera = ShareGroup.SentryPreviewCamera.wide
     @ObservedObject private var tunnel: TunnelTransport
-    @ObservedObject var notifications: NotificationSharing
     let returningFromGalaxy: Bool
     let select: (CompanionTab) -> Void
     let submitReport: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .footnote) private var rowIconWidth: CGFloat = 20
     @AppStorage(AppPreference.openGalaxy) private var autoOpenGalaxy = true
     @AppStorage(AppPreference.expandedGalaxyView) private var expandedGalaxyView = true
     @AppStorage(AppPreference.toolbarLabels) private var toolbarLabels = true
     @AppStorage(AppPreference.liveScreenAwake) private var keepLiveAwake = true
-    @AppStorage(AppPreference.detectorOffload) private var detectorOffload = false
-    @AppStorage(AppPreference.roadMask) private var roadMask = true
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage("galaxy.app.language") private var language = "en"
     @AppStorage("galaxy.galacticalAnimations") private var galacticalAnimations = true
@@ -69,8 +58,6 @@ struct ConnectionSettingsView: View {
     @State private var showHotspotJoin = false
     @State private var showLocalQR = false
     @State private var localQRError = ""
-    @State private var highlightBluetoothSetup = false
-    @State private var bluetoothFirstFor: String?
 
     private var accent: Color { colorScheme == .dark ? Color(red: 0.68, green: 0.48, blue: 0.96) : Color(red: 0.45, green: 0.26, blue: 0.73) }
     private var background: Color { colorScheme == .dark ? Color(red: 0.035, green: 0.035, blue: 0.078) : Color(red: 0.93, green: 0.90, blue: 0.98) }
@@ -78,12 +65,6 @@ struct ConnectionSettingsView: View {
     private var muted: Color { colorScheme == .dark ? Color(red: 0.70, green: 0.65, blue: 0.77) : Color(red: 0.36, green: 0.29, blue: 0.46) }
     private var connected: Bool { model.transport.connected }
     private var pairing: Bool { model.pairingInProgress }
-    private var musicSummary: String {
-        !bluetooth.connected && !audio.pairedWithThisComma && audio.phase == .idle ? "Set up Bluetooth first" : audio.summary
-    }
-    private var notificationSummary: String {
-        !bluetooth.connected && !notifications.sharedWithThisComma && notifications.phase == .idle ? "Set up Bluetooth first" : notifications.summary(bluetoothConnected: bluetooth.connected)
-    }
     private var needsPairing: Bool {
         model.bluetoothSetupRequired
             || (model.mode != .lan && bluetooth.pairingRecoveryNeeded)
@@ -120,7 +101,6 @@ struct ConnectionSettingsView: View {
         bluetooth = model.bluetooth; lan = model.lan; assets = model.assets; server = model.server
         tunnel = model.tunnel
         discovery = model.discovery; location = model.phoneLocation; audio = model.audioPairing
-        notifications = model.notificationSharing
     }
 
     var body: some View {
@@ -131,15 +111,9 @@ struct ConnectionSettingsView: View {
     }
 
     private func settingsContent(wide: Bool) -> some View {
-        ScrollViewReader { proxy in
         ScrollView {
             settingsPage(wide: wide)
-        }.onChange(of: highlightBluetoothSetup) { _, highlight in
-            guard highlight else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut) { proxy.scrollTo("bluetooth-setup", anchor: .top) }
-        }
-        }.onChange(of: bluetooth.connected) { _, connected in if connected { highlightBluetoothSetup = false } }
-        .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in model.autoOpenGalaxyPending = false })
+        }.simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in model.autoOpenGalaxyPending = false })
         .scrollBounceBehavior(.basedOnSize).background {
             LinearGradient(stops: [
                 .init(color: Color(uiColor: StarPilotTheme.toolbarColor(dark: colorScheme == .dark)), location: 0),
@@ -147,9 +121,6 @@ struct ConnectionSettingsView: View {
                 .init(color: model.navigationEnabled ? panel.opacity(0.8) : background, location: 1)
             ], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
         }.foregroundStyle(Color.primary)
-            #if DEV_REPLAY
-            .sheet(isPresented: $showDevReplay) { ReplaySheet() }
-            #endif
             .sheet(isPresented: $showMapSettings) {
                 NavigationMapSettings(model: model)
             }
@@ -158,15 +129,17 @@ struct ConnectionSettingsView: View {
             .sheet(isPresented: $showStartupPages) { startupPicker }
             .sheet(isPresented: $showToolbarOrder) {
                 let shortcuts = GalaxyToolbar.order(toolbarOrder)
+                let bar = model.galaxyPage.barItems
+                let shown = bar.isEmpty ? Array(shortcuts.prefix(4)) : GalaxyToolbar.visible(toolbarOrder, items: bar).map(\.id)
                 NavigationStack {
                     List {
                         Section {
                             ForEach(shortcuts, id: \.self) { id in
                                 HStack {
-                                    Label(LocalizedStringKey(GalaxyToolbar.labels[id] ?? id),
+                                    Label(LocalizedStringKey(id == "toggles" && bar.contains { $0.id == "updates" } ? "Controls" : GalaxyToolbar.labels[id] ?? id),
                                           systemImage: GalaxyBarItem.icon(for: id))
                                     Spacer()
-                                    if let slot = shortcuts.firstIndex(of: id), slot < 4 {
+                                    if let slot = shown.firstIndex(of: id) {
                                         Text("\(slot + 1)").foregroundStyle(.secondary)
                                     }
                                 }
@@ -175,7 +148,7 @@ struct ConnectionSettingsView: View {
                                 items.move(fromOffsets: source, toOffset: destination)
                                 toolbarOrder = items.joined(separator: ",")
                             }
-                        } footer: { Text("Drag to reorder. The first four available shortcuts appear in the Galaxy toolbar. The others are in the options menu.") }
+                        } footer: { Text("Drag to reorder. The first available shortcuts appear in the Galaxy toolbar. The others are in the options menu.") }
                         Button("Reset order") { toolbarOrder = "" }
                     }.environment(\.editMode, .constant(.active))
                         .navigationTitle("Galaxy toolbar").navigationBarTitleDisplayMode(.inline)
@@ -201,27 +174,7 @@ struct ConnectionSettingsView: View {
             }
             .sheet(isPresented: $showTunnel) { TunnelSetupView(model: model) }
             .sheet(isPresented: $showLocalQR) { localQRScanner }
-            .sheet(isPresented: $model.showNotificationSetup, onDismiss: { notifications.dismiss() }) {
-                NotificationSharingSheet(sharing: notifications, bluetoothConnected: bluetooth.connected, setUpMusic: {
-                    model.showNotificationSetup = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                        // Turning Phone music on starts pairing by itself; startAudioPairing does nothing while it is off.
-                        setUpPhoneMusic()
-                    }
-                }) { model.showNotificationSetup = false }
-            }
             .tint(accent)
-            .alert("Pair comma over Bluetooth first", isPresented: Binding(get: { bluetoothFirstFor != nil }, set: { if !$0 { bluetoothFirstFor = nil } }), presenting: bluetoothFirstFor) { setup in
-                Button("Set up Bluetooth") {
-                    if setup == "music" { model.requestAudioPairing() } else { model.requestNotificationSetup() }
-                    goToBluetoothSetup()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { setup in
-                Text(setup == "music"
-                     ? "Phone music is set up over the app’s Bluetooth connection to comma. Pair Bluetooth first, and music pairing will open as soon as it connects."
-                     : "Phone notifications are set up over the app’s Bluetooth connection to comma. Pair Bluetooth first, and notification setup will open as soon as it connects.")
-            }
             .alert("Join comma’s hotspot", isPresented: $showHotspotJoin) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -234,7 +187,7 @@ struct ConnectionSettingsView: View {
             }
             .confirmationDialog("Forget Bluetooth pairing?", isPresented: $confirmForget, titleVisibility: .visible) {
                 Button("Forget pairing", role: .destructive) {
-                    model.disconnect(); bluetooth.forgetSavedDevice(); model.resetPhoneSetup(); PairingKeyStore.remove(); model.pairingKey = ""
+                    model.disconnect(); bluetooth.forgetSavedDevice(); PairingKeyStore.remove(); model.pairingKey = ""
                     lan.bind(to: nil); UserDefaults.standard.removeObject(forKey: "galaxy.comma.identity")
                 }
             } message: { Text("This removes the saved app pairing. Pair your phone again to reconnect.") }
@@ -258,17 +211,28 @@ struct ConnectionSettingsView: View {
 
     private func settingsPage(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 20) {
-            ViewThatFits(in: .horizontal) {
-                pageHeader(orbitScale: dynamicTypeSize.isAccessibilitySize ? nil : 0.62)
-                pageHeader(orbitScale: dynamicTypeSize.isAccessibilitySize ? nil : 0.42)
-                pageHeader(orbitScale: nil)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if returningFromGalaxy && model.opened {
+                        Button { select(.galaxy) } label: { Label("Back to Galaxy", systemImage: "chevron.backward") }
+                            .font(.subheadline).frame(minHeight: 44)
+                    }
+                    Text(returningFromGalaxy ? "App" : "StarPilot BT")
+                        .font(.custom("Sora-Regular", size: 32, relativeTo: .largeTitle).weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength: 0)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    ConnectionOrbit(route: connected ? model.transport.label : "", pairing: pairing)
+                        .scaleEffect(x: 0.62, y: 0.62).frame(width: 164, height: 64)
+                }
             }
             let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 22)) : AnyLayout(VStackLayout(spacing: 20))
             // Bound SwiftUI type depth on the launch screen. The device runtime can
             // exhaust the main thread stack when resolving all panels as one type.
             layout {
                 VStack(alignment: .leading, spacing: 12) {
-                    AnyView(connectionPanel()).id("bluetooth-setup")
+                    AnyView(connectionPanel())
                     AnyView(carSettingsRow)
                     if !model.legacyMessage.isEmpty { message(model.legacyMessage) }
                     if !server.error.isEmpty { message(server.error) }
@@ -307,34 +271,13 @@ struct ConnectionSettingsView: View {
                 Image(systemName: "switch.2").foregroundStyle(accent).frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Car and driving settings").font(.subheadline.weight(.semibold))
-                    Text(model.opened ? "In Galaxy, under Toggles" : "In Galaxy, under Toggles. Connect first.").font(.caption).foregroundStyle(muted)
+                    Text(model.galaxyPage.newMenu && model.opened ? "In Galaxy, under Controls" : model.opened ? "In Galaxy, under Toggles" : "In Galaxy, under Toggles. Connect first.").font(.caption).foregroundStyle(muted)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(muted).accessibilityHidden(true)
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(!model.opened).accessibilityIdentifier("app-car-settings")
-    }
-
-    private func pageHeader(orbitScale: CGFloat?) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                if returningFromGalaxy && model.opened {
-                    Button { select(.galaxy) } label: { Label("Back to Galaxy", systemImage: "chevron.backward") }
-                        .font(.subheadline).frame(minHeight: 44)
-                }
-                Text(returningFromGalaxy ? "App" : "StarPilot BT")
-                    .font(.custom("Sora-Regular", size: 32, relativeTo: .largeTitle).weight(.semibold))
-                    .lineLimit(1).minimumScaleFactor(orbitScale == nil ? 0.6 : 1)
-                    .fixedSize(horizontal: orbitScale != nil, vertical: false)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            Spacer(minLength: 0)
-            if let orbitScale {
-                ConnectionOrbit(route: connected ? model.transport.label : "", pairing: pairing)
-                    .scaleEffect(x: orbitScale, y: orbitScale).frame(width: 264 * orbitScale, height: 103 * orbitScale)
-            }
-        }
     }
 
     private var footerLinks: some View {
@@ -369,11 +312,6 @@ struct ConnectionSettingsView: View {
 
     private var connectionExtras: some View {
         VStack(spacing: 8) {
-            if connected && model.transport.usesLAN {
-                row("play.rectangle.fill", title: "View StarPort", subtitle: "Watch the comma display on your phone while parked") {
-                    Button("View") { model.showPhoneLiveView = true }.accessibilityIdentifier("phone-live-view")
-                }.padding(14).background(panel, in: RoundedRectangle(cornerRadius: 16))
-            }
             row("network", title: "Galaxy tunnel", subtitle: model.tunnel.credential == nil ? "Not set up" : model.tunnel.status) {
                 Button(model.tunnel.credential == nil ? "Set up" : "Manage") { showTunnel = true }.accessibilityIdentifier("tunnel-setup")
             }.padding(14).background(panel, in: RoundedRectangle(cornerRadius: 16))
@@ -386,32 +324,24 @@ struct ConnectionSettingsView: View {
 
     private var connectionModePanel: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if dynamicTypeSize.isAccessibilitySize {
-                Picker("Connection mode", selection: $model.mode) {
-                    Text("Automatic").tag(ConnectionMode.automatic)
-                    Text("Bluetooth").tag(ConnectionMode.bluetooth)
-                    Text("Local Wi-Fi").tag(ConnectionMode.lan)
-                }.pickerStyle(.menu).tint(accent).disabled(pairing)
-            } else {
-                HStack(spacing: 3) {
-                    ForEach([ConnectionMode.automatic, .bluetooth, .lan], id: \.self) { mode in
-                        Button { model.mode = mode } label: {
-                            Text(LocalizedStringKey(mode == .automatic ? "Automatic" : mode == .bluetooth ? "Bluetooth" : "Local Wi-Fi"))
-                                .font(.footnote.weight(.medium))
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .foregroundStyle(model.mode == mode ? Color.white : Color.primary)
-                                .background {
-                                    if model.mode == mode {
-                                        Capsule().fill(accent).matchedGeometryEffect(id: "mode", in: modeSelection)
-                                    }
+            HStack(spacing: 3) {
+                ForEach([ConnectionMode.automatic, .bluetooth, .lan], id: \.self) { mode in
+                    Button { model.mode = mode } label: {
+                        Text(LocalizedStringKey(mode == .automatic ? "Automatic" : mode == .bluetooth ? "Bluetooth" : "Local Wi-Fi"))
+                            .font(.footnote.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(model.mode == mode ? Color.white : Color.primary)
+                            .background {
+                                if model.mode == mode {
+                                    Capsule().fill(accent).matchedGeometryEffect(id: "mode", in: modeSelection)
                                 }
-                        }.buttonStyle(CompanionPressStyle())
-                            .accessibilityAddTraits(model.mode == mode ? .isSelected : [])
-                    }
-                }.animation(reduceMotion ? nil : CompanionMotion.selection, value: model.mode)
-                    .padding(3).background(accent.opacity(0.07), in: Capsule())
-                    .accessibilityLabel("Connection mode").disabled(pairing)
-            }
+                            }
+                    }.buttonStyle(CompanionPressStyle())
+                        .accessibilityAddTraits(model.mode == mode ? .isSelected : [])
+                }
+            }.animation(reduceMotion ? nil : CompanionMotion.selection, value: model.mode)
+                .padding(3).background(accent.opacity(0.07), in: Capsule())
+                .accessibilityLabel("Connection mode").disabled(pairing)
             if model.mode == .automatic {
                 HStack {
                     Text(model.connectionPriority.map(\.title).joined(separator: " → ")).font(.caption2).foregroundStyle(muted)
@@ -433,7 +363,6 @@ struct ConnectionSettingsView: View {
                 }
             }
             Button {
-                highlightBluetoothSetup = false
                 if connected && model.opened { select(.galaxy) }
                 else if model.pairingResetNeeded { confirmPairingReset = true }
                 else if needsTunnelLogin { showTunnel = true }
@@ -460,18 +389,7 @@ struct ConnectionSettingsView: View {
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .background(LinearGradient(colors: [Color(red: 0.73, green: 0.55, blue: 1), accent], startPoint: .leading, endPoint: .trailing), in: Capsule())
                     .foregroundStyle(Color(red: 0.12, green: 0.06, blue: 0.19))
-            }.buttonStyle(CompanionPressStyle())
-                .overlay {
-                    if highlightBluetoothSetup && !connected {
-                        // Neon purple (#B026FF) with a layered glow so the button can't be missed.
-                        let neon = Color(red: 176 / 255, green: 38 / 255, blue: 1)
-                        Capsule().stroke(neon, lineWidth: 3.5).padding(-5)
-                            .shadow(color: neon, radius: 4)
-                            .shadow(color: neon.opacity(0.8), radius: 12)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .disabled(pairing || model.selectingDiscoveredComma || (connecting && !needsRecoveryAction) || (connected && !model.opened))
+            }.buttonStyle(CompanionPressStyle()).disabled(pairing || model.selectingDiscoveredComma || (connecting && !needsRecoveryAction) || (connected && !model.opened))
             if !pairing {
                 if model.pairingKey.isEmpty && !model.hasLANPairingSetup {
                     Text("Allow Local Network and Bluetooth when iPhone asks. We’ll find comma on your Wi-Fi or hotspot first.").font(.caption2).foregroundStyle(muted)
@@ -671,7 +589,7 @@ struct ConnectionSettingsView: View {
 
     private var startupLabel: String {
         if let tab = CompanionTab(rawValue: startupPage) { return String(localized: String.LocalizationValue(tab.title)) }
-        if let page = startupPages.first(where: { $0.id == startupPage }) { return "Galaxy · " + page.name }
+        if let page = (startupPages + StartupPage.primary).first(where: { $0.id == startupPage }) { return "Galaxy · " + page.name }
         return "Galaxy · " + startupPage
     }
 
@@ -750,39 +668,32 @@ struct ConnectionSettingsView: View {
                     }
                 }
                 separator
-                row("music.note", title: "Phone music", subtitle: pairing ? "Waiting for app pairing" : musicSummary) {
-                    setupControl(done: audio.pairedWithThisComma || audio.finished, label: "Phone music") { setUpPhoneMusic() }
-                        .disabled(pairing)
-                }
-                separator
-                row("bell.badge", title: "Phone notifications", subtitle: pairing ? "Waiting for app pairing" : notificationSummary) {
-                    setupControl(done: notifications.sharedWithThisComma || notifications.phase == .done, label: "Phone notifications") {
-                        if bluetooth.connected { model.requestNotificationSetup() } else { bluetoothFirstFor = "notifications" }
-                    }.disabled(pairing)
+                toggleRow("music.note", title: "Phone music", subtitle: "Pair this iPhone for Bluetooth audio", isOn: $model.phoneMusicEnabled)
+                if model.phoneMusicEnabled {
+                    separator
+                    row("hifispeaker", title: "Music pairing", subtitle: pairing ? "Waiting for app pairing" : audio.summary) {
+                        Button("Set up") { model.startAudioPairing() }.disabled(!connected || pairing).font(.caption).frame(minHeight: 44)
+                    }
                 }
                 separator
                 toggleRow("location", title: "Share phone location", subtitle: location.status.isEmpty ? "Optional" : location.status,
                           isOn: Binding(get: { location.sharing }, set: { location.setSharing($0) }))
                 separator
-                toggleRow("location.slash", title: "Hide location indicator",
-                          subtitle: "Hides the blue status-bar pill while sharing location in the background. Needs Always location access.",
-                          isOn: Binding(get: { hideLocationIndicator }, set: { hideLocationIndicator = $0; location.setHideBackgroundIndicator($0) }))
-                separator
                 toggleRow("bell", title: "Sentry phone alerts", subtitle: sentry.status,
                           isOn: Binding(get: { sentry.enabled }, set: { enabled in
                               Task { await sentry.setEnabled(enabled) }
                           }))
+                separator
                 if sentry.enabled {
-                    separator
                     row("camera", title: "Sentry preview camera", subtitle: "Photo shown in notifications when Galaxy Tunnel is available") {
                         Picker("Sentry preview camera", selection: $sentryPreviewCamera) {
                             Text("Road").tag(ShareGroup.SentryPreviewCamera.wide)
                             Text("Cabin").tag(ShareGroup.SentryPreviewCamera.cabin)
                         }.pickerStyle(.menu).labelsHidden()
                     }
+                    separator
                 }
                 if sentry.enabled && sentry.registered {
-                    separator
                     row("bell", title: "Test Sentry alerts", subtitle: sentry.status) {
                         Button(sentry.testingPhoto ? "Testing…" : "Test") {
                             Task {
@@ -794,7 +705,11 @@ struct ConnectionSettingsView: View {
                             .font(.caption).frame(minHeight: 44)
                             .accessibilityLabel("Send a Sentry photo test to this iPhone")
                     }
+                    Divider()
                 }
+                Toggle("Hide background location indicator", isOn: Binding(get: { hideLocationIndicator }, set: { hideLocationIndicator = $0; location.setHideBackgroundIndicator($0) }))
+                Text("Requires Always location access. iOS may still show the indicator with While Using access.")
+                    .font(.caption2).foregroundStyle(muted)
             }
             separator
             preferenceSection("Appearance & language", expanded: $galaxyExpanded) {
@@ -812,7 +727,7 @@ struct ConnectionSettingsView: View {
                 separator
                 if expandedGalaxyView {
                     if !DuoLayout.isEnabled {
-                        row("arrow.up.arrow.down", title: "Galaxy toolbar", subtitle: "Choose and arrange four shortcuts") {
+                        row("arrow.up.arrow.down", title: "Galaxy toolbar", subtitle: "Choose and arrange your shortcuts") {
                             Button("Edit") { showToolbarOrder = true }
                                 .font(.caption).frame(minHeight: 44)
                         }
@@ -846,53 +761,12 @@ struct ConnectionSettingsView: View {
                     Toggle("Developer mode", isOn: $model.developerMode).labelsHidden().accessibilityIdentifier("developer-mode-toggle")
                 }
                 if model.developerMode {
-                    #if DEV_REPLAY
-                    separator
-                    DevReplayEntry { showDevReplay = true }
-                    #endif
                     Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
                     toggleRow("sun.max", title: "Keep Live View awake", subtitle: "Keep the iPhone display on while Live View is open", isOn: $keepLiveAwake)
-                    Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
-                    toggleRow("cpu", title: "Detector offload (beta)", subtitle: "Run the comma object detector on this iPhone. Display only", isOn: $detectorOffload)
-                    if detectorOffload {
-                        Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
-                        row("waveform.path.ecg", title: "Offload status", subtitle: offloadSubtitle) { offloadPill }
-                        Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
-                        toggleRow("road.lanes", title: "Road mask (beta)", subtitle: "Find drivable road and lane lines on the iPhone GPU and send them to the comma. Display only", isOn: $roadMask)
-                        Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
-                        Button { withAnimation(.snappy) { showDetectorModels.toggle() } } label: {
-                            row("square.stack.3d.up", title: "Detector model", subtitle: offload.modelName) {
-                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(muted).rotationEffect(.degrees(showDetectorModels ? 90 : 0))
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        if showDetectorModels {
-                            DetectorModelList(accent: accent, muted: muted).transition(.opacity)
-                        }
-                        Divider().overlay(accent.opacity(0.12)).padding(.leading, 42)
-                        DisclosureGroup {
-                            VStack(alignment: .leading, spacing: 8) {
-                                detailLine("Phone address", offload.addresses.isEmpty ? "None" : offload.addresses)
-                                detailLine("Comma link", offload.announced.isEmpty ? "Announcing…" : offload.announced)
-                                detailLine("Counters", offload.status)
-                                if roadMask { detailLine("Road mask", offload.roadStatus) }
-                                TextField("Announce address override (ip or ip:port)", text: $offloadHostOverride)
-                                    .font(.footnote).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.numbersAndPunctuation)
-                                    .padding(.horizontal, 10).padding(.vertical, 8).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                                Text("The comma and this iPhone need the same Wi-Fi.").font(.caption2).foregroundStyle(muted)
-                            }.padding(.top, 6)
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "slider.horizontal.3").foregroundStyle(accent).frame(width: rowIconWidth)
-                                Text("Details").font(.footnote.weight(.medium))
-                            }
-                        }.tint(muted).padding(.horizontal, 13).padding(.vertical, 8)
-                            .onAppear { offload.refreshAddresses() }
-                    }
 
                 }
             }
         }.background(panel, in: RoundedRectangle(cornerRadius: 20))
-            .task(id: connected) { if connected { await audio.refreshPaired() } }
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(accent.opacity(0.23)).allowsHitTesting(false))
     }
 
@@ -965,57 +839,9 @@ struct ConnectionSettingsView: View {
         }.font(.footnote).buttonStyle(.bordered).frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Music pairing opens now, or once the app's Bluetooth link is set up.
-    private func setUpPhoneMusic() {
-        guard bluetooth.connected else { bluetoothFirstFor = "music"; return }
-        model.requestAudioPairing()
-    }
-
-    /// Music and notifications ride on the app's Bluetooth link: switch to Bluetooth and point at its setup button.
-    private func goToBluetoothSetup() {
-        if model.mode != .bluetooth { model.mode = .bluetooth }
-        highlightBluetoothSetup = false
-        DispatchQueue.main.async { highlightBluetoothSetup = true }
-    }
-
     private var separator: some View { Rectangle().fill(accent.opacity(0.12)).frame(height: 1).padding(.leading, 42) }
     private func message(_ text: String) -> some View {
         Text(LocalizedStringKey(text)).font(.caption2).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
-    }
-    /// "Set up" until it is done, then a checkmark that reopens it.
-    @ViewBuilder private func setupControl(done: Bool, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            if done { Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(.green).frame(width: 44, height: 44) }
-            else { Text("Set up") }
-        }.font(.caption).frame(minHeight: 44)
-            .accessibilityLabel(done ? "\(label) is set up" : "Set up \(label)")
-    }
-    private var offloadSubtitle: String {
-        offload.backgrounded ? "App is in the background. iOS may pause detection" : "Same Wi-Fi as the comma. Display only"
-    }
-    private func detectorOffloadState() -> (String, Color) {
-        if offload.backgrounded { return ("Backgrounded", .orange) }
-        if offload.announced.hasPrefix("comma refused") { return ("Comma refused", .red) }
-        if offload.announced.hasPrefix("comma has") {
-            if let last = offload.lastReply, Date().timeIntervalSince(last) < 3 { return ("Answering · " + String(format: "%.0f ms", offload.avgMs), .green) }
-            return ("Connected · waiting", .yellow)
-        }
-        return (offload.announced.isEmpty ? "Starting" : "Waiting for comma", .orange)
-    }
-    private var offloadPill: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            let state = detectorOffloadState()
-            HStack(spacing: 5) {
-                Circle().fill(state.1).frame(width: 7, height: 7)
-                Text(state.0).font(.caption2.weight(.semibold)).lineLimit(1)
-            }.padding(.horizontal, 9).padding(.vertical, 4).background(state.1.opacity(0.16), in: Capsule())
-        }
-    }
-    private func detailLine(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption2.weight(.semibold)).foregroundStyle(muted)
-            Text(value).font(.caption2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        }
     }
     private func toggleRow(_ symbol: String, title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
         row(symbol, title: title, subtitle: subtitle) {
@@ -1024,7 +850,7 @@ struct ConnectionSettingsView: View {
     }
     private func row<Control: View>(_ symbol: String, title: String, subtitle: String, @ViewBuilder control: () -> Control) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).accessibilityHidden(true).foregroundStyle(accent).frame(width: rowIconWidth)
+            Image(systemName: symbol).accessibilityHidden(true).foregroundStyle(accent).frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(LocalizedStringKey(title)).font(.footnote.weight(.medium))
                 Text(LocalizedStringKey(subtitle)).font(.caption2).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)

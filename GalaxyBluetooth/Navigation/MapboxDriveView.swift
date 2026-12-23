@@ -233,8 +233,8 @@ struct NavigationMapSettings: View {
                 trips.listRowBackground(menuPanel)
                 CalendarSettings().listRowBackground(menuPanel)
                 Section {
-                    pageLink("Comma settings", icon: "car.fill", detail: "Google Routes, Mapbox and GPS") {
-                        CommaNavigationPreferences(connection: model.navigationServices.connection, rowBackground: menuPanel)
+                    settingLink("Comma settings", icon: "car.fill", detail: "Google Routes, Mapbox and GPS") {
+                        CommaNavigationPreferences(connection: model.navigationServices.connection)
                     }
                     if phoneOnly {
                         settingLink("iPhone directions", icon: "iphone", detail: effectiveProvider) {
@@ -281,13 +281,8 @@ struct NavigationMapSettings: View {
 
     private func settingLink<Content: View>(_ title: LocalizedStringKey, icon: String, detail: String,
                                              @ViewBuilder content: @escaping () -> Content) -> some View {
-        pageLink(title, icon: icon, detail: detail) { Form { content().listRowBackground(menuPanel) } }
-    }
-
-    private func pageLink<Page: View>(_ title: LocalizedStringKey, icon: String, detail: String,
-                                      @ViewBuilder page: @escaping () -> Page) -> some View {
         NavigationLink {
-            page()
+            Form { content().listRowBackground(menuPanel) }
                 .scrollContentBackground(.hidden)
                 .background(menuBackground)
                 .navigationTitle(title)
@@ -748,17 +743,15 @@ struct MapboxDriveMap: View {
     private func mapOrnaments(headerInset: CGFloat, panel: CGFloat) -> OrnamentOptions {
         var options = OrnamentOptions()
         options.scaleBar.visibility = .hidden
-        if let carDisplay, carDisplay.dashboard {
-            options.logo.position = .topLeading
-            options.logo.margins = CGPoint(x: 8, y: 8)
-            options.attributionButton.position = .topLeading
-            options.attributionButton.margins = CGPoint(x: 96, y: 8)
-        } else if carDisplay != nil {
+        if let carDisplay {
             // Leave the screen edges for CarPlay’s dock and zoom buttons.
-            options.attributionButton.position = .topTrailing
-            options.attributionButton.margins = CGPoint(x: 52, y: 8)
-            options.logo.position = .topTrailing
-            options.logo.margins = CGPoint(x: 90, y: 8)
+            let inset: CGFloat = carDisplay.dashboard ? 8 : 52
+            let edge: OrnamentPosition = carDisplay.dashboard ? .bottomTrailing : .topTrailing
+            let y: CGFloat = carDisplay.dashboard ? panel + 6 : 8
+            options.attributionButton.position = edge
+            options.attributionButton.margins = CGPoint(x: inset, y: y)
+            options.logo.position = edge
+            options.logo.margins = CGPoint(x: inset + 28, y: y)
         } else {
             options.compass.margins = CGPoint(x: 12, y: headerInset)
             options.logo.margins = CGPoint(x: plannerInsets.leading + 8, y: panel + 6)
@@ -816,10 +809,8 @@ struct MapboxDriveMap: View {
         cameraFix = CLLocation(coordinate: accepted, altitude: 0, horizontalAccuracy: -1, verticalAccuracy: -1, timestamp: stamp)
         // A short CarPlay screen otherwise shows only a narrow band of detailed ground.
         // Pull back while cruising and restore the close view as the turn approaches.
-        let screenZoom = carDisplay.map { $0.mapHeight > 0 && $0.phoneMapHeight > $0.mapHeight
-            ? min(0.75, log2(Double($0.phoneMapHeight / $0.mapHeight))) : 0 } ?? 0
         let lookAheadZoom = driving && carDisplay != nil
-            ? max(screenZoom, 0.65 * min(1, max(0, speed / 10)) * (navigation.distanceToTurn > 0 ? min(1, navigation.distanceToTurn / 180) : 1))
+            ? 0.65 * min(1, max(0, speed / 10)) * (navigation.distanceToTurn > 0 ? min(1, navigation.distanceToTurn / 180) : 1)
             : 0
         let camera = Viewport.camera(center: center, zoom: CGFloat(cameraZoom - lookAheadZoom - log2(carDisplay?.zoomFactor ?? 1)), bearing: cameraBearing,
                                      pitch: CGFloat(cameraPitch))
@@ -1013,7 +1004,6 @@ private struct StandardMapSettings: View {
 
 private struct CommaNavigationPreferences: View {
     let connection: CommaConnection
-    let rowBackground: Color
     @AppStorage(NavigationModel.phoneOnlyKey) private var phoneOnly = false
 
     private struct Snapshot: Decodable {
@@ -1026,8 +1016,6 @@ private struct CommaNavigationPreferences: View {
         let googleRoutes: GoogleRoutesStatus?
     }
 
-    private static let offlineMapsHint = "Download offline maps in Galaxy on your comma under Navigation & Maps › Offline Maps."
-
     @State private var original: Snapshot?
     @State private var loadedSession = ""
     @State private var map = ""
@@ -1037,7 +1025,6 @@ private struct CommaNavigationPreferences: View {
     @State private var tolls = false
     @State private var ferries = false
     @State private var busy = false
-    @State private var attempted = false
     @State private var message = ""
 
     private var changes: [String: Any] {
@@ -1054,68 +1041,54 @@ private struct CommaNavigationPreferences: View {
 
     var body: some View {
         Form {
-            Group { content }.listRowBackground(rowBackground)
+            if let original {
+                Section("On your comma") {
+                    LabeledContent("Navigation", value: original.enabled ? "Enabled" : "Disabled")
+                    LabeledContent("Internet", value: (original.network ?? "unknown").capitalized)
+                    LabeledContent("Mapbox key", value: original.hasKey ? "Configured" : "Missing")
+                    LabeledContent("Google key", value: original.hasGoogleKey ? "Configured" : "Missing")
+                }
+                Section {
+                    providerPicker("Map provider", selection: $map)
+                    Picker("Directions provider", selection: $router) {
+                        Text("Mapbox").tag("mapbox")
+                        Text("Google Routes").tag("google")
+                    }
+                    if router == "google" {
+                        Text("Your comma requests a traffic-aware route from Google. If Google can’t supply it, the comma tries Mapbox.").font(.footnote)
+                        if !original.hasGoogleKey || !original.hasKey {
+                            Text("Set up both the Google Routes API key and the Mapbox key in Galaxy on your comma.").font(.footnote)
+                        }
+                        if original.routeProvider == "google", let failure = original.googleRoutes?.failure, !failure.isEmpty {
+                            LabeledContent("Last Google routing issue", value: failure)
+                        }
+                        if phoneOnly {
+                            Text("Turn off “Use iPhone-only directions” in Navigation settings to use this provider for your next trip.").font(.footnote)
+                        }
+                    }
+                    Picker("GPS source", selection: $gps) {
+                        Text("Comma with phone backup").tag("backup")
+                        Text("Comma only").tag("comma")
+                        Text("Phone").tag("phone")
+                    }
+                } header: { Text("Providers and location") } footer: {
+                    Text("Configure provider keys in Galaxy on your comma. Phone GPS requires Share phone location in the app.")
+                }
+                Section("Roads to avoid") {
+                    Toggle("Highways", isOn: $highways)
+                    Toggle("Toll roads", isOn: $tolls)
+                    Toggle("Ferries", isOn: $ferries)
+                }
+                Button("Save to comma") { Task { await update(save: true) } }
+                    .disabled(changes.isEmpty)
+            }
+            Button("Reload from comma") { Task { await update(save: false) } }
+            if busy { ProgressView() }
+            if !message.isEmpty { Text(message) }
         }
-        .tint(StarPilotTheme.accent)
         .disabled(busy)
+        .navigationTitle("Comma navigation")
         .task { await update(save: false) }
-    }
-
-    @ViewBuilder private var content: some View {
-        if let original {
-            Section {
-                LabeledContent("Navigation", value: original.enabled ? "Enabled" : "Disabled")
-                LabeledContent("Internet", value: (original.network ?? "unknown").capitalized)
-                LabeledContent("Mapbox key", value: original.hasKey ? "Configured" : "Missing")
-                LabeledContent("Google key", value: original.hasGoogleKey ? "Configured" : "Missing")
-            } header: { Text("On your comma") } footer: { Text(Self.offlineMapsHint) }
-            Section {
-                providerPicker("Map provider", selection: $map)
-                Picker("Directions provider", selection: $router) {
-                    Text("Mapbox").tag("mapbox")
-                    Text("Google Routes").tag("google")
-                }
-                if router == "google" {
-                    Text("Your comma requests a traffic-aware route from Google. If Google can’t supply it, the comma tries Mapbox.").font(.footnote)
-                    if !original.hasGoogleKey || !original.hasKey {
-                        Text("Set up both the Google Routes API key and the Mapbox key in Galaxy on your comma.").font(.footnote)
-                    }
-                    if original.routeProvider == "google", let failure = original.googleRoutes?.failure, !failure.isEmpty {
-                        LabeledContent("Last Google routing issue", value: failure)
-                    }
-                    if phoneOnly {
-                        Text("Turn off “Use iPhone-only directions” in Navigation settings to use this provider for your next trip.").font(.footnote)
-                    }
-                }
-                Picker("GPS source", selection: $gps) {
-                    Text("Comma with phone backup").tag("backup")
-                    Text("Comma only").tag("comma")
-                    Text("Phone").tag("phone")
-                }
-            } header: { Text("Providers and location") } footer: {
-                Text("Configure provider keys in Galaxy on your comma. Phone GPS requires Share phone location in the app.")
-            }
-            Section("Roads to avoid") {
-                Toggle("Highways", isOn: $highways)
-                Toggle("Toll roads", isOn: $tolls)
-                Toggle("Ferries", isOn: $ferries)
-            }
-            Button("Save to comma") { Task { await update(save: true) } }
-                .disabled(changes.isEmpty)
-        } else if busy || !attempted {
-            HStack(spacing: 12) {
-                ProgressView()
-                Text("Loading settings from your comma…").foregroundStyle(.secondary)
-            }
-        } else {
-            Section {
-                Text(message.isEmpty ? "Comma settings are unavailable." : message)
-            } header: { Text("Couldn’t reach your comma") } footer: {
-                Text("Connect to your comma, then reload. " + Self.offlineMapsHint)
-            }
-        }
-        Button("Reload from comma") { Task { await update(save: false) } }
-        if original != nil, !message.isEmpty { Text(message) }
     }
 
     private func providerPicker(_ title: String, selection: Binding<String>) -> some View {
@@ -1128,7 +1101,7 @@ private struct CommaNavigationPreferences: View {
     @MainActor private func update(save: Bool) async {
         guard !busy else { return }
         busy = true
-        defer { busy = false; attempted = true }
+        defer { busy = false }
         let session = connection.session
         do {
             _ = try await connection.ensureDeviceIdentity()

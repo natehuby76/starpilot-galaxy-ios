@@ -239,9 +239,9 @@ struct CarView: View {
 
     private var shortcuts: some View {
         HStack(spacing: 8) {
-            shortcut("Toggles", "switch.2", "/settings")
+            shortcut(model.galaxyPage.newMenu ? "Controls" : "Toggles", "switch.2", "/settings")
             shortcut("Routes", "film.stack", "/recordings")
-            shortcut("Cameras", "camera", "/cameras")
+            shortcut("Cameras", "camera", "/cameras/live")
             shortcut("Tools", "wrench.and.screwdriver", "/tools")
         }.disabled(!model.opened).opacity(model.opened ? 1 : 0.45)
     }

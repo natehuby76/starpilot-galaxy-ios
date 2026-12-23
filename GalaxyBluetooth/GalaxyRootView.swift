@@ -26,7 +26,6 @@ struct GalaxyRootView: View {
     @State private var hasVisitedGalaxy = false
     @State private var appTabsExpanded = true
     @State private var showingAppTabsInGalaxy = false
-    @State private var pageBeforeNavigation = CompanionTab.galaxy
     @AppStorage(AppPreference.expandedGalaxyView) private var expandedGalaxyView = true
     @AppStorage(GalaxyToolbar.orderKey) private var galaxyToolbarOrder = ""
     private var motionDisabled: Bool { reduceMotion || !galacticalAnimations || scenePhase != .active }
@@ -110,7 +109,7 @@ struct GalaxyRootView: View {
                     }.padding(24)
                 }
                 if model.navigationEnabled && page == .navigation {
-                    NavigationHome(connection: model.navigationServices.connection, navigation: model.navigationServices.navigation, saved: model.navigationServices.saved, selectAppTab: select, submitReport: presentReport, close: { select(pageBeforeNavigation) }) { select(.connections) }
+                    NavigationHome(connection: model.navigationServices.connection, navigation: model.navigationServices.navigation, saved: model.navigationServices.saved, selectAppTab: select, submitReport: presentReport) { select(.connections) }
                 } else if page == .car {
                     CarView(model: model, select: select)
                 } else if page == .logs {
@@ -149,16 +148,15 @@ struct GalaxyRootView: View {
                             compactIconOnly: true, statusModel: model, keepsExpanded: showingAppTabsInGalaxy, select: select)
                     }
                 }.padding(.horizontal, 14)
-                .background(alignment: .top) { if page == .car { GalaxyTopFade() } else if page != .galaxy { CompanionTopBackdrop() } }
+                .background(alignment: .top) { if page == .car { GalaxyTopFade() } }
             }
         }
         .background {
             if DuoLayout.isEnabled && page == .navigation { Color.clear }
             else { chromeBackground.ignoresSafeArea() }
         }
-        .onChange(of: page) { previous, current in
+        .onChange(of: page) { _, current in
             showingAppTabsInGalaxy = false
-            if current == .navigation && previous != .navigation { pageBeforeNavigation = previous }
             if current == .galaxy { hasVisitedGalaxy = true }
         }
         .ignoresSafeArea(.container, edges: editorFocused ? .all : [])
@@ -180,11 +178,7 @@ struct GalaxyRootView: View {
             DiscordReportSheet(logs: capture.logs, captureLogs: captureReportLogs) { reportWasSent = true }
         }
         .sheet(isPresented: $model.showAudioPairing, onDismiss: { model.audioPairing.dismiss() }) {
-            AudioPairingSheet(pairing: model.audioPairing, notifications: model.notificationSharing,
-                              bluetoothConnected: model.bluetooth.connected, notificationsSupported: model.bluetooth.notificationBondSupported) { model.showAudioPairing = false }
-        }
-        .fullScreenCover(isPresented: $model.showPhoneLiveView) {
-            PhoneLiveVideoScreen { model.showPhoneLiveView = false }
+            AudioPairingSheet(pairing: model.audioPairing) { model.showAudioPairing = false }
         }
         .alert("Bluetooth access needed", isPresented: $model.showBluetoothPermission) {
             Button("Open Settings") {

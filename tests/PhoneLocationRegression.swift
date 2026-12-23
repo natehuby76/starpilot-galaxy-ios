@@ -102,10 +102,10 @@ struct PhoneLocationRegression {
         await wifi.deliver(fix(at: now), now: now)
         await wifi.deliver(fix(at: now.addingTimeInterval(0.1)), now: now.addingTimeInterval(0.1))
         precondition(local.bodies.count == 1)
-        await wifi.deliver(fix(at: now.addingTimeInterval(0.19)), now: now.addingTimeInterval(0.19))
+        await wifi.deliver(fix(at: now.addingTimeInterval(0.25)), now: now.addingTimeInterval(0.25))
         precondition(local.bodies.count == 2)
         // Never dress a duplicate fix up as a faster GPS sample.
-        await wifi.deliver(fix(at: now.addingTimeInterval(0.19)), now: now.addingTimeInterval(0.5))
+        await wifi.deliver(fix(at: now.addingTimeInterval(0.25)), now: now.addingTimeInterval(0.5))
         precondition(local.bodies.count == 2)
         local.localRefreshDelay = 2
         await wifi.deliver(fix(at: now.addingTimeInterval(0.75)), now: now.addingTimeInterval(0.75))

@@ -28,7 +28,6 @@ import Foundation
     var legacyOnly = false
     var redirect: String?
     var htmlEverywhere = false
-    var device: String?
     func load(_ request: URLRequest, _ limit: Int) async throws -> (Data, HTTPURLResponse) {
         requests.append(request)
         if request.url!.path.hasSuffix("/api/replay/media") {
@@ -41,9 +40,7 @@ import Foundation
         if htmlEverywhere || (legacyOnly && request.url!.path.hasSuffix("/api/companion/runtime")) {
             return (Data(("<html>private response " + String(repeating: "x", count: 2580)).utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type":"text/html"])!)
         }
-        var runtime: [String: Any] = ["schemaVersion": 1, "monitor": "local", "instance": identity]
-        if let device { runtime["device"] = device }
-        let data = try JSONSerialization.data(withJSONObject: runtime)
+        let data = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "monitor": "local", "instance": identity])
         return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: redirect.map { ["Location": $0] } ?? [:])!)
     }
 }
@@ -109,16 +106,6 @@ import Foundation
         for cookie in ["bad\r\nCookie:x", "bad;other=x", ""] {
             do { try tunnel.configure(TunnelCredential(url: url, cookie: cookie, deviceID: "")); preconditionFailure() } catch {}
         }
-        let deviceServer = TunnelServer()
-        deviceServer.device = "00112233445566778899aabbccddeeff"
-        let devicePinned = TunnelTransport(load: { try await deviceServer.load($0, $1) })
-        try devicePinned.configure(TunnelCredential(url: url, cookie: "opaque-token", deviceID: ""))
-        devicePinned.expectedDeviceID = "device:ffeeddccbbaa99887766554433221100"
-        let foreignDevice = await devicePinned.probe()
-        precondition(!foreignDevice && !devicePinned.connected, "A tunnel for another comma must not replace a saved device pin")
-        devicePinned.expectedDeviceID = "device:00112233445566778899aabbccddeeff"
-        let adoptedTunnel = await devicePinned.probe()
-        precondition(adoptedTunnel && devicePinned.expectedDeviceID == LANTransport.persistentIdentity(url: URL(string: url)!), "A comma verified by its saved identity adopts the tunnel pin")
         let legacyServer = TunnelServer()
         legacyServer.legacyOnly = true
         let legacy = TunnelTransport(load: { try await legacyServer.load($0, $1) })

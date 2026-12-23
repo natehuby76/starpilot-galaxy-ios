@@ -7,52 +7,6 @@ import MapKit
 import Combine
 
 @MainActor
-final class CarPlayLiveDiagnostics {
-    static let shared = CarPlayLiveDiagnostics()
-    private var events: [String] = []
-    private var frameSamples: [String] = []
-    private var discarded = 0
-    private var discardedFrames = 0
-    private var sequence = 0
-    private let started = ProcessInfo.processInfo.systemUptime
-    private let formatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
-    func record(_ message: String, includeInConnectionLog: Bool = true) {
-        sequence += 1
-        let elapsed = String(format: "%.3f", ProcessInfo.processInfo.systemUptime - started)
-        let entry = "\(formatter.string(from: Date())) #\(sequence) +\(elapsed)s \(message.prefix(1000))"
-        if !includeInConnectionLog {
-            frameSamples.append(entry)
-            if frameSamples.count > 120 {
-                discardedFrames += frameSamples.count - 120
-                frameSamples.removeFirst(frameSamples.count - 120)
-            }
-            return
-        }
-        events.append(entry)
-        if events.count > 120 {
-            discarded += events.count - 120
-            events.removeFirst(events.count - 120)
-        }
-        AppModel.shared.connectionLog.record("CarPlay Live: " + message)
-    }
-
-    func report() -> String {
-        ([
-            "StarPilot CarPlay Live diagnostics",
-            "Revision: 1; retained session events=\(events.count); older session events dropped=\(discarded); retained frame samples=\(frameSamples.count); older frame samples dropped=\(discardedFrames)",
-            "Frame source: each start event identifies synthetic images or the native Dom H.264 stream.",
-            "Image assignment and timer measurements describe the iPhone app. Receiver presentation FPS, encoder latency, and capture-to-dash latency require separate measurement.",
-            events.isEmpty ? "No CarPlay Live events captured in this app session." : "Recent CarPlay Live events:"
-        ] + events + ["Recent per-frame samples:"] + frameSamples).joined(separator: "\n")
-    }
-}
-
-@MainActor
 final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, CPTabBarTemplateDelegate, CPSessionConfigurationDelegate, CPMapTemplateDelegate {
     private final class GridAction: NSObject {
         var perform: @MainActor () -> Void
@@ -100,9 +54,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
     private var window: CPWindow?
     private var mapController: CompanionCarPlayMap?
     private var mapTemplate: CPMapTemplate?
-    private var liveViewTemplate: CPMapTemplate?
     private var navigationTabs: CPTabBarTemplate?
-    private var rootTabs: CPTabBarTemplate?
     private var navigationMenu: CPListTemplate?
     private enum NavigationAction: Equatable {
         case info, map, start(UUID), directions, place(SavedPlace)
@@ -137,9 +89,6 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         controller = interfaceController
         sessionConfiguration = CPSessionConfiguration(delegate: self)
         let model = AppModel.shared
-        let bounds = window?.screen.bounds ?? .zero
-        let scale = window?.screen.scale ?? 0
-        CarPlayLiveDiagnostics.shared.record("Display connected: points=\(Int(bounds.width))x\(Int(bounds.height)); scale=\(scale); drawing window=\(window != nil); maximum screen FPS=\(window?.screen.maximumFramesPerSecond ?? 0); interface limits=\(sessionConfiguration?.limitedUserInterfaces.rawValue ?? 0); content style=\(sessionConfiguration?.contentStyle.rawValue ?? 0); phone state=\(UIApplication.shared.applicationState.rawValue). Maximum screen FPS is a reported capability.")
         model.setCarPlayActive(true)
         model.$navigationEnabled
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.configureMode() }
@@ -158,58 +107,6 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
                 self.refreshNavigation()
                 self.refreshVisibleSettings()
             }
-        }
-    }
-
-    private func enterLiveView() {
-        guard let controller, let window, rootTabs != nil, mapTemplate == nil, liveViewTemplate == nil else { return }
-        let live = CarPlayLiveVideoController()
-        live.interfaceController = controller
-        window.rootViewController = live
-        CarPlayVideoLayout.reservesTopMenu = true
-        let template = CPMapTemplate()
-        template.mapDelegate = self
-        template.automaticallyHidesNavigationBar = true
-        template.leadingNavigationBarButtons = [
-            CPBarButton(image: UIImage(systemName: "chevron.backward")!) { [weak self] _ in self?.returnFromLiveView() },
-            CPBarButton(title: localizedCarPlay("Live View")) { [weak self] _ in self?.selectLiveView(direct: false) }
-        ]
-        template.trailingNavigationBarButtons = [
-            CPBarButton(title: localizedCarPlay("Low delay")) { [weak self] _ in self?.selectLiveView(direct: true) },
-            CPBarButton(title: localizedCarPlay("Frame test")) { [weak self] _ in self?.selectLiveView(frameTest: true) }
-        ]
-        template.mapButtons = []
-        liveViewTemplate = template
-        tabsReady = false
-        controller.setRootTemplate(template, animated: false) { [weak self, weak window, weak template] success, _ in
-            guard let self, let template, self.liveViewTemplate === template else { return }
-            if success { window?.rootViewController?.view.setNeedsLayout() }
-            else { self.returnFromLiveView() }
-        }
-    }
-
-    private func returnFromLiveView() {
-        guard liveViewTemplate != nil, let tabs = rootTabs else { return }
-        liveViewTemplate = nil
-        CarPlayVideoLayout.reservesTopMenu = true
-        window?.rootViewController = UIViewController()
-        controller?.setRootTemplate(tabs, animated: false) { [weak self, weak tabs] success, _ in
-            guard let self, let tabs, self.rootTabs === tabs else { return }
-            self.tabsReady = success
-            if success { self.refreshNavigation() }
-        }
-    }
-
-    private func selectLiveView(direct: Bool = false, frameTest: Bool = false) {
-        guard let window else { return }
-        if frameTest { window.rootViewController = CarPlayFrameProbe() }
-        else if let live = window.rootViewController as? CarPlayLiveVideoController {
-            live.useRenderer(direct: direct)
-        } else {
-            let live = CarPlayLiveVideoController()
-            live.directDisplay = direct
-            live.interfaceController = controller
-            window.rootViewController = live
         }
     }
 
@@ -241,8 +138,6 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         var pages: [CPTemplate] = [overview, temperatures, rates, settings]
         let tabs = CPTabBarTemplate(templates: pages)
         tabs.delegate = self
-        rootTabs = tabs
-        liveViewTemplate = nil
         if alpha {
             let menu = CPListTemplate(title: localizedCarPlay("Navigation"), sections: [])
             navigationTabs = tabs
@@ -260,7 +155,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
             }
         }
         controller.setRootTemplate(tabs, animated: false) { [weak self, weak tabs] success, _ in
-            guard let self, let tabs, self.rootTabs === tabs else { return }
+            guard let self, let tabs, self.navigationTabs === tabs else { return }
             self.tabsReady = success
             if success { self.refreshNavigation() }
         }
@@ -462,7 +357,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         guard let trip, let navigationSession else { return }
         let distance = max(0, nav.remainingDistance.isFinite ? nav.remainingDistance : 0)
         let duration = max(0, nav.remainingTime.isFinite ? nav.remainingTime : 0)
-        template.updateEstimates(travelEstimates(meters: distance, seconds: duration > 0 ? ceil(duration / 60) * 60 : 0), for: trip)
+        template.updateEstimates(travelEstimates(meters: distance, seconds: duration), for: trip)
         let lines = nav.instruction.split(whereSeparator: \.isNewline).map(String.init)
         if let first = lines.first {
             let variants = lines.count > 1 ? [lines.joined(separator: " · "), first] : [first]
@@ -479,7 +374,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
                     turn.contains("u-turn") ? "arrow.uturn.down" :
                     turn.contains("left") ? "arrow.turn.up.left" :
                     turn.contains("right") ? "arrow.turn.up.right" : "arrow.up"
-                next.symbolImage = maneuverTile(symbol)
+                next.symbolImage = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 32, weight: .bold))
                 next.dashboardSymbolImage = next.symbolImage
                 if #available(iOS 17.4, *) { navigationSession.add([next]) }
                 maneuver = next
@@ -494,20 +389,6 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         }
     }
 
-    private func maneuverTile(_ symbol: String) -> UIImage {
-        let size = CGSize(width: 48, height: 48)
-        let arrow = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 26, weight: .bold))?
-            .withTintColor(.white, renderingMode: .alwaysOriginal)
-        return UIGraphicsImageRenderer(size: size).image { _ in
-            StarPilotTheme.uiGuidance.setFill()
-            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 14).fill()
-            if let arrow {
-                arrow.draw(in: CGRect(x: (size.width - arrow.size.width) / 2, y: (size.height - arrow.size.height) / 2,
-                                      width: arrow.size.width, height: arrow.size.height))
-            }
-        }.withRenderingMode(.alwaysOriginal)
-    }
-
     private func travelEstimates(meters: Double, seconds: Double) -> CPTravelEstimates {
         let units = NavigationDistanceUnits(rawValue: UserDefaults.standard.string(forKey: NavigationDistanceUnits.key) ?? "") ?? .system
         let display = units.measurement(meters)
@@ -515,18 +396,6 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
             return CPTravelEstimates(distanceRemaining: display, distanceRemainingToDisplay: display, timeRemaining: seconds)
         }
         return CPTravelEstimates(distanceRemaining: display, timeRemaining: seconds)
-    }
-
-    func mapTemplateDidShowNavigationBar(_ mapTemplate: CPMapTemplate) {
-        guard mapTemplate === liveViewTemplate else { return }
-        CarPlayVideoLayout.reservesTopMenu = true
-        window?.rootViewController?.view.setNeedsLayout()
-    }
-
-    func mapTemplateDidDismissNavigationBar(_ mapTemplate: CPMapTemplate) {
-        guard mapTemplate === liveViewTemplate else { return }
-        CarPlayVideoLayout.reservesTopMenu = false
-        window?.rootViewController?.view.setNeedsLayout()
     }
 
     func mapTemplateDidCancelNavigation(_ mapTemplate: CPMapTemplate) {
@@ -543,14 +412,13 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
     }
 
     private func disconnect() {
-        CarPlayLiveDiagnostics.shared.record("Display disconnected; controller present=\(controller != nil); drawing window present=\(window != nil)")
         timer?.invalidate(); timer = nil
         subscriptions.removeAll()
         work?.cancel(); work = nil
         settingsRead?.cancel(); settingsRead = nil
         stopGuidance()
         window?.rootViewController = nil; window = nil; mapController = nil; mapTemplate = nil; alphaMode = nil
-        navigationMenu = nil; navigationTabs = nil; navigationRows = []; rootTabs = nil; liveViewTemplate = nil
+        navigationMenu = nil; navigationTabs = nil; navigationRows = []
         controller = nil
         sessionConfiguration?.delegate = nil; sessionConfiguration = nil
         overview = nil; temperatures = nil; rates = nil; toggles = nil
@@ -573,12 +441,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         return controller?.carTraitCollection.userInterfaceStyle == .dark ? .dark : .light
     }
 
-    func sessionConfiguration(_ sessionConfiguration: CPSessionConfiguration, limitedUserInterfacesChanged limitedUserInterfaces: CPLimitableUserInterface) {
-        CarPlayLiveDiagnostics.shared.record("Interface limits changed: raw=\(limitedUserInterfaces.rawValue). Interface limits do not establish whether the vehicle is parked.")
-    }
-
     func sessionConfiguration(_ sessionConfiguration: CPSessionConfiguration, contentStyleChanged contentStyle: CPContentStyle) {
-        CarPlayLiveDiagnostics.shared.record("Content style changed: raw=\(contentStyle.rawValue)")
         let appearance: UIUserInterfaceStyle = contentStyle.contains(.dark) && !contentStyle.contains(.light) ? .dark :
             contentStyle.contains(.light) && !contentStyle.contains(.dark) ? .light : carAppearance
         let traits = UITraitCollection(userInterfaceStyle: appearance)
@@ -669,7 +532,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
     }
 
     private func grid(_ title: String, icon: String, buttons: [CPGridButton]) -> CPGridTemplate {
-        if buttons.isEmpty { CarPlayLiveDiagnostics.shared.record("Grid built without buttons: \(title)") }
+        if buttons.isEmpty { NSLog("[CarPlay] %@", "Grid built without buttons: \(title)") }
         let template = makeGrid(title: title, gridButtons: buttons)
         template.tabTitle = localizedCarPlay(title)
         template.tabImage = UIImage(systemName: icon)
@@ -731,7 +594,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
     }
 
     private func updateGrid(_ page: CPGridTemplate, buttons rawButtons: [CPGridButton]) {
-        guard !rawButtons.isEmpty else { CarPlayLiveDiagnostics.shared.record("Grid update skipped: no buttons"); return }
+        guard !rawButtons.isEmpty else { NSLog("[CarPlay] %@", "Grid update skipped: no buttons"); return }
         let buttons = paddedButtons(rawButtons, capacity: gridSizes.object(forKey: page)?.intValue ?? 8)
         if #available(iOS 26.0, *), page.gridButtons.count == buttons.count {
             for (existing, replacement) in zip(page.gridButtons, buttons) {
@@ -823,8 +686,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
             button("Memory", icon: "memorychip", value: value(memory, "percent", "%")),
             button("Storage used", icon: "internaldrive", value: value(storage, "usedGiB", "GiB")),
             button("Uptime", icon: "clock", value: value(system, "uptimeSeconds", "s")),
-            button("Processes", icon: "list.bullet", value: value(system, "processCount", "")),
-            button("Live View", icon: "play.rectangle") { [weak self] in self?.enterLiveView() }
+            button("Processes", icon: "list.bullet", value: value(system, "processCount", ""))
         ])
         let cores = system["cores"] as? [[String: Any]] ?? []
         rates = telemetryGrid(rates, title: "CPU", icon: "cpu", buttons: cores.isEmpty ? [button("Waiting for CPU readings", icon: "cpu")] : cores.prefix(8).map {
@@ -1154,11 +1016,6 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
             guard let page else { return }; state.index = next; self?.drawSettings(page)
         }
     }
-    private func isOnOffSetting(_ row: [String: Any]) -> Bool {
-        guard let choices = row["choices"] as? [String] else { return false }
-        return choices.count == 2 && choices.contains("On") && choices.contains("Off")
-    }
-
     private func editSetting(_ parent: CPListTemplate, index: Int, row: [String: Any]) {
         let editor = CPListTemplate(title: row["label"] as? String, sections: [])
         let state = SettingsEditorState(parent: parent, index: index, label: row["label"] as? String ?? "")
@@ -1473,7 +1330,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
 
     private func presentAlert(_ template: CPTemplate) -> Bool {
         guard let controller, controller.presentedTemplate == nil else {
-            CarPlayLiveDiagnostics.shared.record("Alert skipped: another template is already presented")
+            NSLog("[CarPlay] %@", "Alert skipped: another template is already presented")
             return false
         }
         controller.presentTemplate(template, animated: true, completion: nil)
@@ -1484,149 +1341,5 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate, 
         guard controller?.presentedTemplate == nil else { return }
         let action = CPAlertAction(title: localizedCarPlay("OK"), style: .cancel) { [weak self] _ in self?.controller?.dismissTemplate(animated: true, completion: nil) }
         controller?.presentTemplate(CPAlertTemplate(titleVariants: [String(message.prefix(240))], actions: [action]), animated: true, completion: nil)
-    }
-}
-@MainActor
-private final class CarPlayFrameProbe: UIViewController {
-    private let targetFPS = 30.0
-    private let imageView = UIImageView()
-    private var timer: Timer?
-    private var frameNumber = 0
-    private var sampleStarted = ProcessInfo.processInfo.systemUptime
-    private var sampleFrames = 0
-    private var lastAssignment: Double?
-    private var previousTick: Double?
-    private var renderTimes: [Double] = []
-    private var assignmentIntervals: [Double] = []
-    private var dispatchDelays: [Double] = []
-    private var lateFrames = 0
-    private var lastLayout = ""
-    private var lifecycleSubscriptions = Set<AnyCancellable>()
-    private let renderer: UIGraphicsImageRenderer = {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: CGSize(width: 640, height: 360), format: format)
-    }()
-
-    override func loadView() {
-        imageView.backgroundColor = .black
-        imageView.contentMode = .scaleAspectFit
-        view = UIView()
-        view.backgroundColor = .black
-        view.addSubview(imageView)
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        guard timer == nil else { return }
-        sampleStarted = ProcessInfo.processInfo.systemUptime
-        sampleFrames = 0
-        lastAssignment = nil
-        previousTick = nil
-        renderTimes.removeAll()
-        assignmentIntervals.removeAll()
-        dispatchDelays.removeAll()
-        lateFrames = 0
-        CarPlayLiveDiagnostics.shared.record("Frame test appeared: target=\(Int(targetFPS)) FPS; timer period ms=\(String(format: "%.2f", 1000 / targetFPS)); logical source size=640x360; source=synthetic; network/decoder/encoder=unused; receiver delivery=unmeasured")
-        for name in [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification,
-                     UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification,
-                     UIApplication.didReceiveMemoryWarningNotification] {
-            NotificationCenter.default.publisher(for: name)
-                .receive(on: RunLoop.main)
-                .sink { [weak self] notification in
-                    guard self != nil else { return }
-                    CarPlayLiveDiagnostics.shared.record("Phone lifecycle: \(notification.name.rawValue); application state=\(UIApplication.shared.applicationState.rawValue)")
-                }
-                .store(in: &lifecycleSubscriptions)
-        }
-        timer = Timer.scheduledTimer(withTimeInterval: 1 / targetFPS, repeats: true) { [weak self] timer in
-            guard self != nil else { timer.invalidate(); return }
-            let firedAt = ProcessInfo.processInfo.systemUptime
-            Task { @MainActor in self?.renderFrame(timerFiredAt: firedAt) }
-        }
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        imageView.frame = StarPortVideoViewport.bottomAlignedFrame(
-            in: CarPlayVideoLayout.visibleRect(in: view), sourceSize: CGSize(width: 640, height: 360))
-        let description = "bounds=\(view.bounds); screen bounds=\(view.window?.screen.bounds ?? .zero); screen scale=\(view.window?.screen.scale ?? 0); safe area=\(view.safeAreaInsets); unobscured frame rect=\(imageView.frame); window attached=\(view.window != nil)"
-        guard description != lastLayout else { return }
-        lastLayout = description
-        CarPlayLiveDiagnostics.shared.record("Frame test layout: " + description)
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        timer?.invalidate()
-        timer = nil
-        lifecycleSubscriptions.removeAll()
-        logSummary(reason: "view disappeared")
-        CarPlayLiveDiagnostics.shared.record("Frame test stopped; last assigned frame=\(frameNumber)")
-    }
-
-    private func renderFrame(timerFiredAt: Double) {
-        guard timer != nil else { return }
-        if frameNumber % 15 == 0 {
-            imageView.frame = StarPortVideoViewport.bottomAlignedFrame(
-                in: CarPlayVideoLayout.visibleRect(in: view), sourceSize: CGSize(width: 640, height: 360))
-        }
-        let started = ProcessInfo.processInfo.systemUptime
-        let timerGap = previousTick.map { timerFiredAt - $0 }
-        previousTick = timerFiredAt
-        let dispatchDelay = max(0, started - timerFiredAt)
-        frameNumber += 1
-        imageView.image = renderer.image { context in
-            UIColor.black.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 640, height: 360))
-            let text = "CarPlay frame test\nFrame \(frameNumber)\nTarget \(Int(targetFPS)) fps · synthetic frames\nVerify motion with the vehicle parked"
-            (text as NSString).draw(in: CGRect(x: 30, y: 40, width: 580, height: 230),
-                                   withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 24, weight: .medium),
-                                                    .foregroundColor: UIColor.white])
-            StarPilotTheme.uiAccent.setFill()
-            context.fill(CGRect(x: CGFloat(frameNumber % 60) * 10, y: 300, width: 40, height: 30))
-        }
-        let assigned = ProcessInfo.processInfo.systemUptime
-        let renderTime = assigned - started
-        let interval = lastAssignment.map { assigned - $0 }
-        lastAssignment = assigned
-        renderTimes.append(renderTime)
-        dispatchDelays.append(dispatchDelay)
-        if let interval {
-            assignmentIntervals.append(interval)
-            if interval > 1.5 / targetFPS {
-                lateFrames += 1
-                CarPlayLiveDiagnostics.shared.record("Frame assignment gap: frame=\(frameNumber); interval ms=\(String(format: "%.2f", interval * 1000)); render ms=\(String(format: "%.2f", renderTime * 1000)); dispatch delay ms=\(String(format: "%.2f", dispatchDelay * 1000))")
-            }
-        }
-        let pixels = imageView.image?.cgImage
-        let timerGapText = timerGap.map { String(format: "%.2f", $0 * 1000) } ?? "first"
-        let intervalText = interval.map { String(format: "%.2f", $0 * 1000) } ?? "first"
-        CarPlayLiveDiagnostics.shared.record("Frame \(frameNumber): timer gap ms=\(timerGapText); dispatch ms=\(String(format: "%.2f", dispatchDelay * 1000)); render ms=\(String(format: "%.2f", renderTime * 1000)); assignment interval ms=\(intervalText); image pixels=\(pixels?.width ?? 0)x\(pixels?.height ?? 0); row bytes=\(pixels?.bytesPerRow ?? 0); window attached=\(view.window != nil)", includeInConnectionLog: false)
-        sampleFrames += 1
-        guard assigned - sampleStarted >= 1 else { return }
-        logSummary(reason: "periodic")
-    }
-
-    private func timingStats(_ values: [Double]) -> String {
-        guard !values.isEmpty else { return "none" }
-        let sorted = values.sorted()
-        let median = sorted[sorted.count / 2] * 1000
-        let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))] * 1000
-        return String(format: "min=%.2f,p50=%.2f,p95=%.2f,max=%.2f", sorted[0] * 1000, median, p95, sorted[sorted.count - 1] * 1000)
-    }
-
-    private func logSummary(reason: String) {
-        let elapsed = ProcessInfo.processInfo.systemUptime - sampleStarted
-        guard elapsed > 0, sampleFrames > 0 else { return }
-        let rate = String(format: "%.2f", Double(sampleFrames) / elapsed)
-        CarPlayLiveDiagnostics.shared.record("Frame summary (\(reason)): window seconds=\(String(format: "%.3f", elapsed)); target FPS=\(Int(targetFPS)); assignments=\(sampleFrames); assignments/s=\(rate); gaps over \(String(format: "%.2f", 1500 / targetFPS))ms=\(lateFrames); render ms={\(timingStats(renderTimes))}; assignment interval ms={\(timingStats(assignmentIntervals))}; dispatch delay ms={\(timingStats(dispatchDelays))}; last frame=\(frameNumber); receiver FPS=unmeasured")
-        sampleFrames = 0
-        sampleStarted = ProcessInfo.processInfo.systemUptime
-        renderTimes.removeAll(keepingCapacity: true)
-        assignmentIntervals.removeAll(keepingCapacity: true)
-        dispatchDelays.removeAll(keepingCapacity: true)
-        lateFrames = 0
     }
 }

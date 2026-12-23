@@ -205,13 +205,12 @@ final class SentryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                            withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
         let type = notification.request.content.userInfo["type"] as? String
-        let test = type == NotificationSharing.testType
         if type == CalendarPlaces.alertType {
             Task { @MainActor in completion(AppModel.shared.navigationServices.navigation.navigating ? [] : [.banner, .sound, .list]) }
             return
         }
         if type == HomeLinkStore.notificationType { completion([.banner, .list]); return }
-        Task { @MainActor in completion(test ? [.banner, .list] : SentryPush.shared.enabled ? [.banner, .sound, .list] : []) }
+        Task { @MainActor in completion(SentryPush.shared.enabled ? [.banner, .sound, .list] : []) }
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                            withCompletionHandler completion: @escaping () -> Void) {
