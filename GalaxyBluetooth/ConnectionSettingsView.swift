@@ -56,6 +56,7 @@ struct ConnectionSettingsView: View {
     @State private var advanced = false
     @SceneStorage("settings.navigationExpanded") private var navigationExpanded = false
     @SceneStorage("settings.phoneExpanded") private var phoneExpanded = false
+    @SceneStorage("settings.homeExpanded") private var homeExpanded = false
     @SceneStorage("settings.galaxyExpanded") private var galaxyExpanded = false
     @SceneStorage("settings.supportExpanded") private var supportExpanded = false
     @State private var confirmForget = false
@@ -728,11 +729,13 @@ struct ConnectionSettingsView: View {
                 }
             }
             separator
-            row("house.fill", title: "Home Assistant", subtitle: homeLink.code.map { "Linked to \($0.home)" } ?? "Get the house ready as you drive home") {
-                Button { model.showHomeLink = true } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
-                    .accessibilityLabel("Home Assistant")
-                    .accessibilityIdentifier("settings-home-assistant")
-            }.padding(.horizontal, 14)
+            preferenceSection("Home Assistant", expanded: $homeExpanded) {
+                row("house", title: homeLink.linked ? "Your home" : "Link your home", subtitle: homeLink.code.map { "Linked to \($0.home)" } ?? "Get the house ready as you drive home") {
+                    Button { model.showHomeLink = true } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Home Assistant")
+                        .accessibilityIdentifier("settings-home-assistant")
+                }
+            }
             separator
             preferenceSection("Phone & alerts", expanded: $phoneExpanded) {
                 toggleRow("arrow.up.forward.app", title: "Open a page on startup", subtitle: "Open your chosen page once when the app starts", isOn: $autoOpenGalaxy)
