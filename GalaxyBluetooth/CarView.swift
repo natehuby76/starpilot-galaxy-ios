@@ -69,7 +69,7 @@ struct CarView: View {
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                     }
                 }.frame(minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityHint("Connection settings").accessibilityIdentifier("car-connection")
+            }.buttonStyle(.plain).accessibilityHint("Opens the App tab").accessibilityIdentifier("car-connection")
             if !model.transport.connected && model.hasSavedComma {
                 if connecting { ProgressView().controlSize(.small).tint(GalaxyStyle.primary) }
                 else { Button("Connect") { model.connect() }.font(.subheadline.weight(.semibold)).buttonStyle(GalaxyButton(tonal: true)) }

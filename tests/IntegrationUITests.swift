@@ -79,7 +79,7 @@ final class IntegrationUITests: XCTestCase {
             XCTAssertTrue(app.buttons["galaxy-pill-options"].waitForExistence(timeout: 5))
         }
         app.buttons["galaxy-pill-options"].tap()
-        app.buttons["Settings"].firstMatch.tap()
+        app.buttons["App"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Your comma"].waitForExistence(timeout: 8))
     }
     private func launchGalaxyFixture(_ app: XCUIApplication, motionEnabled: Bool = true, expanded: Bool = true) {

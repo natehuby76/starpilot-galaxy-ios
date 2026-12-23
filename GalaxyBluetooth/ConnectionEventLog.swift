@@ -295,7 +295,7 @@ struct DeveloperLogsView: View {
                 Text("Logs & support").font(.largeTitle.bold()).frame(maxWidth: .infinity)
                     .overlay(alignment: .leading) {
                         Button(action: back) { Image(systemName: "chevron.left").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                            .buttonStyle(.plain).accessibilityLabel("Back to Settings")
+                            .buttonStyle(.plain).accessibilityLabel("Back to App")
                     }
                 VStack(alignment: .leading, spacing: 14) {
                     Label("Need a hand?", systemImage: "bubble.left.and.exclamationmark.bubble.right.fill")

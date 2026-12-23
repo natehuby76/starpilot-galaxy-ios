@@ -268,6 +268,7 @@ struct ConnectionSettingsView: View {
             layout {
                 VStack(alignment: .leading, spacing: 12) {
                     AnyView(connectionPanel()).id("bluetooth-setup")
+                    AnyView(carSettingsRow)
                     if !model.legacyMessage.isEmpty { message(model.legacyMessage) }
                     if !server.error.isEmpty { message(server.error) }
                 }.frame(maxWidth: .infinity)
@@ -296,6 +297,24 @@ struct ConnectionSettingsView: View {
         .frame(maxWidth: wide ? 1100 : 560).frame(maxWidth: .infinity)
     }
 
+    private var carSettingsRow: some View {
+        Button {
+            select(.galaxy)
+            model.galaxyPage.show("/settings")
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "switch.2").foregroundStyle(accent).frame(width: 28).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Car and driving settings").font(.subheadline.weight(.semibold))
+                    Text(model.opened ? "In Galaxy, under Toggles" : "In Galaxy, under Toggles. Connect first.").font(.caption).foregroundStyle(muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(muted).accessibilityHidden(true)
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(!model.opened).accessibilityIdentifier("app-car-settings")
+    }
+
     private func pageHeader(orbitScale: CGFloat?) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
@@ -303,7 +322,7 @@ struct ConnectionSettingsView: View {
                     Button { select(.galaxy) } label: { Label("Back to Galaxy", systemImage: "chevron.backward") }
                         .font(.subheadline).frame(minHeight: 44)
                 }
-                Text(returningFromGalaxy ? "Settings" : "StarPilot BT")
+                Text(returningFromGalaxy ? "App" : "StarPilot BT")
                     .font(.custom("Sora-Regular", size: 32, relativeTo: .largeTitle).weight(.semibold))
                     .lineLimit(1).minimumScaleFactor(orbitScale == nil ? 0.6 : 1)
                     .fixedSize(horizontal: orbitScale != nil, vertical: false)
@@ -650,7 +669,7 @@ struct ConnectionSettingsView: View {
     }
 
     private var startupLabel: String {
-        if let tab = CompanionTab(rawValue: startupPage) { return tab.rawValue }
+        if let tab = CompanionTab(rawValue: startupPage) { return String(localized: String.LocalizationValue(tab.title)) }
         if let page = startupPages.first(where: { $0.id == startupPage }) { return "Galaxy · " + page.name }
         return "Galaxy · " + startupPage
     }
@@ -675,8 +694,8 @@ struct ConnectionSettingsView: View {
                     ForEach(CompanionTab.allCases.filter { tab in
                         tab != .galaxy && (!tab.isDeveloperPage || model.developerMode) &&
                         (tab != .navigation || model.navigationEnabled) &&
-                        (startupSearch.isEmpty || tab.rawValue.localizedCaseInsensitiveContains(startupSearch))
-                    }) { tab in startupOption(tab.rawValue, tab.rawValue) }
+                        (startupSearch.isEmpty || tab.title.localizedCaseInsensitiveContains(startupSearch))
+                    }) { tab in startupOption(tab.rawValue, String(localized: String.LocalizationValue(tab.title))) }
                 }
                 Section("Galaxy") {
                     ForEach(startupPages.filter { startupSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(startupSearch) }) { page in

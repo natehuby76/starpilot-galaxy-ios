@@ -271,8 +271,8 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
                     || (expectedDeviceID?.hasPrefix("device:") == true && device != nil && device != expectedDeviceID)
                 savedIdentityUnverifiable = !pairingIdentityMismatch
                 status = pairingIdentityMismatch
-                    ? "This address belongs to a different pairing identity. Select your comma in Settings to verify it."
-                    : "Couldn’t verify the saved comma. Select your comma in Settings to confirm it."
+                    ? "This address belongs to a different pairing identity. Select your comma on the App tab to verify it."
+                    : "Couldn’t verify the saved comma. Select your comma on the App tab to confirm it."
                 onEvent?("Comma identity mismatch: saved=\(expectedDeviceID ?? "none"); received=\(identity ?? "none"). A pin that this comma cannot confirm needs Bluetooth verification or explicit selection.")
             }
             if changed || !available { onEvent?(available ? "LAN probe succeeded; comma identity verified" : "LAN probe rejected: " + status) }

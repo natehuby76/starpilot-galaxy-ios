@@ -146,7 +146,7 @@ struct NavigationHome: View {
                 Label(neverConnected ? "Connect your comma to use navigation" : "Finish navigation setup on your comma",
                       systemImage: neverConnected ? "antenna.radiowaves.left.and.right" : "exclamationmark.triangle.fill")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
-                Text(neverConnected ? "Galaxy sends destinations to your comma. Connect it in Settings, then Galaxy checks its navigation setup."
+                Text(neverConnected ? "Galaxy sends destinations to your comma. Connect it on the App tab, then Galaxy checks its navigation setup."
                      : setupState == .needsKey ? "Your comma needs a Mapbox key before it can search places or plan routes."
                      : "Navigation is turned off on your comma.")
                     .font(.footnote).foregroundStyle(.secondary)

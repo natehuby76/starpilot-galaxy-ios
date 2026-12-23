@@ -154,7 +154,7 @@ struct GalaxyPillMenu: UIViewRepresentable {
                 if model.navigationEnabled { select(.navigation) }
             })
         }
-        appActions.append(UIAction(title: String(localized: "Settings", locale: locale), image: UIImage(systemName: CompanionTab.connections.icon)) { _ in select(.connections) })
+        appActions.append(UIAction(title: String(localized: "App", locale: locale), image: UIImage(systemName: CompanionTab.connections.icon)) { _ in select(.connections) })
 
         var galaxyActions: [UIAction] = []
         if !page.deviceStatus.isEmpty {
@@ -199,7 +199,7 @@ struct CompanionNavigationBar: View {
                             HStack(spacing: 6) {
                                 Image(systemName: item.icon).font(.system(size: 15, weight: .semibold))
                                 if labelled(item) {
-                                    Text(LocalizedStringKey(item.rawValue)).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                                    Text(LocalizedStringKey(item.title)).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
                                         .fixedSize(horizontal: tabs.count > 3, vertical: false)
                                 }
                             }.padding(.horizontal, labelled(item) && tabs.count > 3 ? 14 : 0)
@@ -211,7 +211,7 @@ struct CompanionNavigationBar: View {
                                             .matchedGeometryEffect(id: "activeTab", in: selection)
                                     }
                                 }
-                        }.buttonStyle(CompanionPressStyle()).accessibilityIdentifier("main-tab-" + item.rawValue).accessibilityLabel(Text(LocalizedStringKey(item.rawValue)))
+                        }.buttonStyle(CompanionPressStyle()).accessibilityIdentifier("main-tab-" + item.rawValue).accessibilityLabel(Text(LocalizedStringKey(item.title)))
                             .accessibilityAddTraits((tab == item || (tab == .logs && item == .connections)) ? .isSelected : [])
                     }
 
@@ -225,7 +225,7 @@ struct CompanionNavigationBar: View {
                 Button { setExpanded(true) } label: {
                     HStack(spacing: 8) {
                         Image(systemName: tab.icon).foregroundStyle(StarPilotTheme.accent)
-                        if !compactIconOnly { Text(tab.rawValue).font(.system(size: 13, weight: .semibold)) }
+                        if !compactIconOnly { Text(LocalizedStringKey(tab.title)).font(.system(size: 13, weight: .semibold)) }
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                     }.frame(width: compactWidth, height: 46)
                 }.buttonStyle(.plain).accessibilityLabel("Show app tabs").accessibilityIdentifier("expand-app-tabs")
@@ -452,7 +452,7 @@ private struct AdaptiveCompanionLayout<Content: View>: View {
                                 if model.navigationEnabled {
                                     Button("Navigation", systemImage: CompanionTab.navigation.icon) { select(.navigation) }
                                 }
-                                Button("Settings", systemImage: CompanionTab.connections.icon) { select(.connections) }
+                                Button("App", systemImage: CompanionTab.connections.icon) { select(.connections) }
                             }
                             Section("Galaxy") {
                                 ForEach(galaxyPage.barItems.filter { $0.id != "back" && !railItems.contains($0) }) { item in
@@ -470,10 +470,10 @@ private struct AdaptiveCompanionLayout<Content: View>: View {
                         ForEach(tabs) { item in
                             let selected = tab == item || (tab == .logs && item == .connections)
                             Button { select(item) } label: {
-                                Label(LocalizedStringKey(item.rawValue), systemImage: item.icon)
+                                Label(LocalizedStringKey(item.title), systemImage: item.icon)
                             }
                             .tint(selected ? .purple : .primary)
-                            .accessibilityLabel(Text(LocalizedStringKey(item.rawValue)))
+                            .accessibilityLabel(Text(LocalizedStringKey(item.title)))
                             .accessibilityIdentifier("main-tab-" + item.rawValue)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }

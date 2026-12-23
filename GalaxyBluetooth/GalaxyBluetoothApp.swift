@@ -20,6 +20,8 @@ struct GalaxyBluetoothApp: App {
 enum CompanionTab: String, CaseIterable, Identifiable {
     case car = "Car", galaxy = "Galaxy", navigation = "Navigation", live = "Live View", diagnostics = "Diagnostics", logs = "Logs & support", connections = "Settings"
     var id: String { rawValue }
+    /// Shown in place of the raw value, which saved startup pages depend on.
+    var title: String { self == .connections ? "App" : rawValue }
     var isDeveloperPage: Bool { self == .live || self == .diagnostics }
     static func main(navigation: Bool) -> [CompanionTab] { navigation ? [.car, .galaxy, .navigation, .connections] : [.car, .galaxy, .connections] }
     var icon: String {
@@ -30,7 +32,7 @@ enum CompanionTab: String, CaseIterable, Identifiable {
         case .live: "play.rectangle"
         case .diagnostics: "chart.xyaxis.line"
         case .logs: "ladybug"
-        case .connections: "gearshape.fill"
+        case .connections: "iphone"
         }
     }
 }
