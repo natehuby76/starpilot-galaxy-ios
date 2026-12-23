@@ -99,3 +99,39 @@ final class ConnectionEventLogTests: XCTestCase {
         XCTAssertEqual(log.failureEvents.count, 1)
     }
 }
+
+final class CalendarEventTests: XCTestCase {
+    private var calendar: Calendar {
+        var value = Calendar(identifier: .gregorian)
+        value.timeZone = TimeZone(identifier: "America/Toronto")!
+        return value
+    }
+    private func date(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+    private func event(_ title: String, _ start: Date, location: String = "1 Front St", allDay: Bool = false) -> CalendarEvent {
+        CalendarEvent(id: title, title: title, location: location, start: start, allDay: allDay)
+    }
+
+    func testOnlyTodaysUnstartedEventsWithAPlaceAreSuggested() {
+        let now = date(22, 17)
+        let events = [event("late", date(22, 21)), event("next", date(22, 18)), event("next", date(22, 18)), event("started", date(22, 16, 59)),
+                      event("starting", now), event("tomorrow", date(23, 0)), event("all day", date(22, 0), allDay: true),
+                      event("blank", date(22, 19), location: " "), event("call", date(22, 19), location: "https://zoom.us/j/1")]
+        let end = CalendarEvent.endOfDay(now, calendar: calendar)
+        XCTAssertEqual(CalendarEvent.upcoming(events, now: now, until: end).map(\.title), ["next", "late"])
+        XCTAssertEqual(end, date(23, 0))
+    }
+
+    func testLeaveTimeCoversTheDriveAndFiresOnce() {
+        let game = event("game", date(22, 20))
+        let leave = date(22, 19, 30)
+        XCTAssertEqual(game.leaveBy(drive: 25 * 60), leave)
+        XCTAssertEqual(game.alert(drive: 25 * 60, now: date(22, 17), previous: nil), .at(leave))
+        XCTAssertEqual(game.alert(drive: 25 * 60, now: date(22, 17), previous: date(22, 19)), .at(leave))
+        XCTAssertEqual(game.alert(drive: 25 * 60, now: date(22, 19, 40), previous: nil), .now)
+        XCTAssertEqual(game.alert(drive: 25 * 60, now: date(22, 19, 40), previous: leave), .none)
+        XCTAssertEqual(game.alert(drive: 60, now: date(22, 17), previous: nil), .none)
+        XCTAssertEqual(game.alert(drive: 25 * 60, now: date(22, 20), previous: nil), .none)
+    }
+}

@@ -2,6 +2,32 @@ import XCTest
 import UIKit
 
 final class IntegrationUITests: XCTestCase {
+    func testCalendarPlaceOpensAsDestination() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview-navigation-planner", "--ui-testing", "--preview-calendar", "-navigation.usePhoneOnlyDirections", "YES",
+                               "-navigation.phoneRouter", "Apple Maps", "-navigation.mapboxSetupSeen", "YES", "-navigation.mapboxEnabled", "NO"]
+        app.launch()
+        let place = app.buttons["calendar-place"].firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 20))
+        XCTAssertTrue(place.label.contains("Volleyball"))
+        XCTAssertTrue(place.label.contains("Leave by"))
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = "calendar places"; shot.lifetime = .keepAlways; add(shot)
+        place.tap()
+        XCTAssertTrue(app.buttons["Close destination"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Test School"].exists)
+        let picked = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); picked.name = "calendar destination"; picked.lifetime = .keepAlways; add(picked)
+    }
+
+    func testCalendarOfferShowsBeforeItIsEnabled() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview-navigation-planner", "--ui-testing", "-navigation.mapboxSetupSeen", "YES", "-navigation.mapboxEnabled", "NO",
+                               "-navigation.calendar.enabled", "NO", "-navigation.calendar.promptHidden", "NO", "-navigation.usePhoneOnlyDirections", "YES"]
+        app.launch()
+        XCTAssertTrue(app.buttons["calendar-enable"].waitForExistence(timeout: 20))
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = "calendar offer"; shot.lifetime = .keepAlways; add(shot)
+        XCTAssertTrue(app.buttons["Hide calendar suggestion"].isHittable)
+    }
+
     func testLandingAndGalaxyPillLayouts() throws {
         let app = XCUIApplication()
         XCUIDevice.shared.orientation = .portrait

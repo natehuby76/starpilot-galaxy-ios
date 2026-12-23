@@ -230,6 +230,8 @@ struct GalaxyRootView: View {
             model.setPhoneActive(scenePhase == .active)
             model.navigationServices.setEnabled(model.navigationEnabled)
             model.navigationServices.setPhoneActive(scenePhase == .active)
+            if scenePhase == .active { CalendarPlaces.shared.refresh() }
+            if scenePhase == .background { CalendarPlaces.shared.requestBackgroundRefresh() }
             if scenePhase == .active { ShareInbox.shared.activated(model: model); model.openGalaxyIfRequested(); model.recoverGalaxy(reload: false); await model.checkGalaxyUpdates() }
         }
     }

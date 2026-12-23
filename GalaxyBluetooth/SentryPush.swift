@@ -196,6 +196,7 @@ final class SentryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         CrashCapture.shared.start()
         UNUserNotificationCenter.current().delegate = self
+        CalendarPlaces.registerBackgroundRefresh()
         SentryPush.shared.restore()
         return true
     }
@@ -203,12 +204,28 @@ final class SentryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) { SentryPush.shared.registrationFailed() }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                            withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
-        let test = notification.request.content.userInfo["type"] as? String == NotificationSharing.testType
+        let type = notification.request.content.userInfo["type"] as? String
+        let test = type == NotificationSharing.testType
+        if type == CalendarPlaces.alertType {
+            Task { @MainActor in completion(AppModel.shared.navigationServices.navigation.navigating ? [] : [.banner, .sound, .list]) }
+            return
+        }
         Task { @MainActor in completion(test ? [.banner, .list] : SentryPush.shared.enabled ? [.banner, .sound, .list] : []) }
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                            withCompletionHandler completion: @escaping () -> Void) {
-        guard response.notification.request.content.userInfo["type"] as? String == "sentry" else { completion(); return }
+        let info = response.notification.request.content.userInfo
+        if info["type"] as? String == CalendarPlaces.alertType {
+            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+                  let latitude = info["latitude"] as? Double, let longitude = info["longitude"] as? Double else { completion(); return }
+            let name = info["name"] as? String ?? "Destination", address = info["address"] as? String ?? ""
+            Task { @MainActor in
+                CalendarPlaces.shared.open(name: name, address: address, latitude: latitude, longitude: longitude)
+                completion()
+            }
+            return
+        }
+        guard info["type"] as? String == "sentry" else { completion(); return }
         Task { @MainActor in
             SentryPush.shared.openEvents = true
             AppModel.shared.tab = .galaxy

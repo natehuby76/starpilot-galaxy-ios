@@ -40,6 +40,12 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Suggest today's event locations as destinations and tell you when to leave.</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>link.galaxy.bluetooth.natehuby76.calendar-refresh</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan Galaxy QR codes displayed on your comma to connect over Local Wi-Fi or set up Tunnel.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
@@ -90,6 +96,7 @@
 	<array>
 		<string>bluetooth-central</string>
 		<string>location</string>
+		<string>fetch</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

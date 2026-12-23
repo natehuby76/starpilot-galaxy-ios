@@ -5,6 +5,7 @@ struct NavigationHome: View {
     @ObservedObject var connection: CommaConnection
     @ObservedObject var navigation: NavigationModel
     @ObservedObject var saved: SavedPlacesStore
+    @ObservedObject private var calendar = CalendarPlaces.shared
     let selectAppTab: (CompanionTab) -> Void
     let submitReport: () -> Void
     let close: () -> Void
@@ -19,6 +20,8 @@ struct NavigationHome: View {
     @AppStorage(NavigationMapPreference.promptedKey) private var mapSetupSeen = false
     @State private var showMapSetup = false
     @AppStorage(NavigationModel.phoneOnlyKey) private var phoneOnly = false
+    @AppStorage(CalendarPlaces.enabledKey) private var calendarEnabled = false
+    @AppStorage(CalendarPlaces.promptHiddenKey) private var calendarPromptHidden = false
     @AppStorage(CommaSetupState.key) private var commaSetup = CommaSetupState.unknown.rawValue
     @State private var showCommaSetup = false
     @State private var tokenEntry = ""
@@ -94,7 +97,10 @@ struct NavigationHome: View {
                 if mapboxEnabled && publicToken.isEmpty { showMapSetup = true }
                 else { mapSetupSeen = true }
             }
+            calendar.refresh()
+            openFromAlert()
         }
+        .onChange(of: calendar.opened?.id) { _, _ in openFromAlert() }
         .onChange(of: showMapSetup) { _, presented in
             if !presented { mapSetupSeen = true; tokenEntry = "" }
         }
@@ -426,8 +432,41 @@ struct NavigationHome: View {
         }.frame(minHeight: 44).contentShape(Rectangle())
     }
 
+    @ViewBuilder private var calendarPlaces: some View {
+        let events = calendar.today.filter { $0.start > Date() }.prefix(3)
+        if !events.isEmpty {
+            Text("Today").font(.headline)
+            ForEach(events) { event in
+                Button { select(event) } label: {
+                    placeRow(event.title, subtitle: calendarDetail(event), symbol: "calendar")
+                }.accessibilityIdentifier("calendar-place")
+                Divider()
+            }
+        } else if !calendarEnabled && !calendarPromptHidden {
+            HStack(spacing: 0) {
+                Button { Task { await calendar.enable(); calendarPromptHidden = true } } label: {
+                    placeRow("Suggest places from your calendar", subtitle: "See today’s events and when to leave", symbol: "calendar.badge.plus")
+                }.accessibilityIdentifier("calendar-enable")
+                Button { calendarPromptHidden = true } label: {
+                    Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(.secondary).frame(width: 44, height: 44)
+                }.accessibilityLabel("Hide calendar suggestion")
+            }
+        }
+        if !calendar.message.isEmpty {
+            Text(LocalizedStringKey(calendar.message)).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func calendarDetail(_ event: CalendarEvent) -> String {
+        let start = event.start.formatted(date: .omitted, time: .shortened)
+        guard let leave = calendar.leaveBy[event.id] else { return "\(start) · \(event.location)" }
+        let hint = leave > Date() ? String(localized: "Leave by \(leave.formatted(date: .omitted, time: .shortened))") : String(localized: "Leave now")
+        return "\(start) · \(hint)\n\(event.location)"
+    }
+
     private var savedPlaces: some View {
         VStack(alignment: .leading, spacing: 10) {
+            calendarPlaces
             HStack {
                 Text("Saved places").font(.headline)
                 Spacer()
@@ -712,6 +751,19 @@ struct NavigationHome: View {
     private func startAuxiliary(_ purpose: PlaceSearchPurpose) {
         finishSearch()
         auxiliarySearch = purpose
+    }
+
+    private func select(_ event: CalendarEvent) {
+        Task {
+            if let place = await calendar.resolve(event) { select(place) }
+            else { searchingPlaces = true; collapsed = false; query = event.location }
+        }
+    }
+
+    private func openFromAlert() {
+        guard let place = calendar.opened else { return }
+        calendar.opened = nil
+        select(place)
     }
 
     private func select(_ place: NavigationPlace) {

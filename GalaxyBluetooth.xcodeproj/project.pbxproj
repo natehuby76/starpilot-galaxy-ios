@@ -126,6 +126,8 @@ D15C00000000000000000901 = {isa = PBXBuildFile; fileRef = D15C000000000000000009
 		4994D0716059596B93F04DB7 /* NavigationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECDD51524FB27A32FE6286D0; };
 		24EED77FB94A76A9CEAB95FA /* NavigationServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E45C5C9C0E3BB85F24EC135; };
 		CE0869EFD87FE76E6A08F5C1 /* PlaceSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87016C010CD9EEEBEF2028D7; };
+		CA1E0000000000000000E003 /* CalendarPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1E0000000000000000E004; };
+		CA1E0000000000000000E001 /* CalendarEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1E0000000000000000E002; };
 		C541996DA56F5F41AFB50056 /* SavedPlaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B06AB4382FB0D4B5A4EE0F; };
 		3CE86370D27F0FA029E0DC0C /* SavedPlacesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7ED5F91C4E02363F3D2207A; };
 		1882F023E5B58799A2679C59 /* StarPilotTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 385C41072CAA8F49B7CFFE70; };
@@ -200,6 +202,8 @@ D15C00000000000000000902 = {isa = PBXFileReference; lastKnownFileType = sourceco
 		ECDD51524FB27A32FE6286D0 /* NavigationModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation/NavigationModel.swift; sourceTree = "<group>"; };
 		6E45C5C9C0E3BB85F24EC135 /* NavigationServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation/NavigationServices.swift; sourceTree = "<group>"; };
 		87016C010CD9EEEBEF2028D7 /* PlaceSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation/PlaceSearch.swift; sourceTree = "<group>"; };
+		CA1E0000000000000000E004 /* CalendarPlaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation/CalendarPlaces.swift; sourceTree = "<group>"; };
+		CA1E0000000000000000E002 /* CalendarEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation/CalendarEvent.swift; sourceTree = "<group>"; };
 		E4B06AB4382FB0D4B5A4EE0F /* SavedPlaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation/SavedPlaces.swift; sourceTree = "<group>"; };
 		F7ED5F91C4E02363F3D2207A /* SavedPlacesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation/SavedPlacesStore.swift; sourceTree = "<group>"; };
 		385C41072CAA8F49B7CFFE70 /* StarPilotTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation/StarPilotTheme.swift; sourceTree = "<group>"; };
@@ -259,6 +263,8 @@ AB3400000000000000000005 = {isa = PBXBuildFile; productRef = AB34000000000000000
                 F7ED5F91C4E02363F3D2207A /* SavedPlacesStore.swift */,
                 E4B06AB4382FB0D4B5A4EE0F /* SavedPlaces.swift */,
                 87016C010CD9EEEBEF2028D7 /* PlaceSearch.swift */,
+                CA1E0000000000000000E004 /* CalendarPlaces.swift */,
+                CA1E0000000000000000E002 /* CalendarEvent.swift */,
                 6E45C5C9C0E3BB85F24EC135 /* NavigationServices.swift */,
                 ECDD51524FB27A32FE6286D0 /* NavigationModel.swift */,
                 FA299A31EC81AEC0236FFF09 /* NavigationMapView.swift */,
@@ -424,6 +430,8 @@ CE9020010000000000000001,
                 3CE86370D27F0FA029E0DC0C /* SavedPlacesStore.swift in Sources */,
                 C541996DA56F5F41AFB50056 /* SavedPlaces.swift in Sources */,
                 CE0869EFD87FE76E6A08F5C1 /* PlaceSearch.swift in Sources */,
+                CA1E0000000000000000E003 /* CalendarPlaces.swift in Sources */,
+                CA1E0000000000000000E001 /* CalendarEvent.swift in Sources */,
                 24EED77FB94A76A9CEAB95FA /* NavigationServices.swift in Sources */,
                 4994D0716059596B93F04DB7 /* NavigationModel.swift in Sources */,
                 6A11402700052D4172BD3940 /* NavigationMapView.swift in Sources */,
