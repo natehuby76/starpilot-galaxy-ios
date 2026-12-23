@@ -726,6 +726,7 @@ struct ConnectionSettingsView: View {
                         if bluetooth.connected { model.requestNotificationSetup() } else { bluetoothFirstFor = "notifications" }
                     }.disabled(pairing)
                 }
+                message("Want Google Maps or Apple Maps directions on your comma? Set up Phone music first, then Phone notifications. Both use the same pairing.").padding(.leading, 42).padding(.bottom, 8)
                 separator
                 toggleRow("location", title: "Share phone location", subtitle: location.status.isEmpty ? "Optional" : location.status,
                           isOn: Binding(get: { location.sharing }, set: { location.setSharing($0) }))

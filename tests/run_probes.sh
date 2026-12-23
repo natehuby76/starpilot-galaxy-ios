@@ -51,6 +51,7 @@ probe bluetooth-reconnect-tests "$test_dir/BluetoothReconnectProbe.swift"
 probe read-cache-tests GalaxyBluetooth/GalaxyRequestTransport.swift tests/GalaxyReadCacheRegression.swift
 
 probe audio-pairing-tests GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/AudioPairing.swift tests/AudioPairingRegression.swift
+probe notification-sharing-tests GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/NotificationSharing.swift tests/NotificationSharingRegression.swift
 probe phone-location-tests GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/PhoneLocation.swift tests/PhoneLocationRegression.swift
 probe lan-pairing-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/GalaxyRequestTransport.swift tests/LANPairingRegression.swift
 

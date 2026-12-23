@@ -19578,6 +19578,34 @@
         }
       }
     },
+    "Want Google Maps or Apple Maps directions on your comma? Set up Phone music first, then Phone notifications. Both use the same pairing." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Quieres ver en tu comma las indicaciones de Google Maps o Apple Maps? Configura primero la música del teléfono y luego las notificaciones. Ambas usan el mismo enlace."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous voulez les itinéraires Google Maps ou Apple Maps sur votre comma ? Configurez d’abord la musique du téléphone, puis les notifications. Les deux utilisent le même jumelage."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "comma에서 Google 지도나 Apple 지도 길 안내를 보시겠어요? 먼저 휴대폰 음악을 설정한 다음 휴대폰 알림을 설정하세요. 둘 다 같은 페어링을 사용합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "想在 comma 上查看 Google 地图或 Apple 地图的路线指引？请先设置手机音乐，再设置手机通知。两者使用同一个配对。"
+          }
+        }
+      }
+    },
     "Get StarPilot from HACS" : {
       "localizations" : {
         "es" : {
