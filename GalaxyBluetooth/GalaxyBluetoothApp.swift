@@ -11,21 +11,28 @@ struct GalaxyBluetoothApp: App {
     @UIApplicationDelegateAdaptor(SentryAppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel.shared
     @AppStorage("galaxy.app.language") private var language = "en"
-    var body: some Scene { WindowGroup { GalaxyRootView(model: model).environment(\.locale, Locale(identifier: language)).onOpenURL { ShareInbox.shared.receive($0, model: model) }.modifier(ShareNotice()) } }
+    var body: some Scene { WindowGroup { GalaxyRootView(model: model).environment(\.locale, Locale(identifier: language)).onOpenURL { url in
+        if HomeLinkStore.handles(url) { Task { if await HomeLinkStore.shared.link(url.absoluteString) { model.tab = .car } else { model.tab = .connections; model.showHomeLink = true } } }
+        else { ShareInbox.shared.receive(url, model: model) }
+    }.modifier(ShareNotice()) } }
 }
 
 enum CompanionTab: String, CaseIterable, Identifiable {
-    case galaxy = "Galaxy", navigation = "Navigation", live = "Live View", diagnostics = "Diagnostics", logs = "Logs & support", connections = "Settings"
+    case car = "Car", galaxy = "Galaxy", navigation = "Navigation", live = "Live View", diagnostics = "Diagnostics", logs = "Logs & support", connections = "Settings"
     var id: String { rawValue }
+    /// Shown in place of the raw value, which saved startup pages depend on.
+    var title: String { self == .connections ? "App" : rawValue }
     var isDeveloperPage: Bool { self == .live || self == .diagnostics }
+    static func main(navigation: Bool) -> [CompanionTab] { navigation ? [.car, .galaxy, .navigation, .connections] : [.car, .galaxy, .connections] }
     var icon: String {
         switch self {
+        case .car: "car.fill"
         case .galaxy: "sparkles"
         case .navigation: "location.fill"
         case .live: "play.rectangle"
         case .diagnostics: "chart.xyaxis.line"
         case .logs: "ladybug"
-        case .connections: "gearshape.fill"
+        case .connections: "iphone"
         }
     }
 }
@@ -84,6 +91,7 @@ final class AppModel: ObservableObject {
     @Published var selectingDiscoveredComma = false
     private var lastRoute = "Reconnecting…"
     @Published var showDiagnostics = false
+    @Published var showHomeLink = false
     @Published var showAudioPairing = false
     @Published var phoneMusicEnabled = UserDefaults.standard.bool(forKey: "galaxy.phoneMusic.enabled") {
         didSet {
@@ -109,7 +117,14 @@ final class AppModel: ObservableObject {
         value.onSharingChanged = { [weak self] _ in self?.updateMonitoring() }
         return value
     }()
-    @Published var tab: CompanionTab = .connections {
+    static var savedComma: Bool {
+        let defaults = UserDefaults.standard
+        return ["galaxy.comma.identity", "galaxy.bluetooth.device", "galaxy.lan.address"].contains { defaults.string(forKey: $0)?.isEmpty == false }
+            || TunnelKeyStore.load() != nil
+    }
+    var hasSavedComma: Bool { lan.expectedDeviceID != nil || !address.isEmpty || !pairingKey.isEmpty || tunnel.credential != nil }
+    /// The first page. Someone who has not set up a comma starts in Settings.
+    @Published var tab: CompanionTab = savedComma || HomeLinkStore.shared.linked ? .car : .connections {
         didSet {
             autoOpenGalaxyPending = false
             if tab == .galaxy { applyMatchedGalaxy() }
@@ -474,6 +489,8 @@ final class AppModel: ObservableObject {
         let assets = GalaxyAssetStore()
         self.bluetooth = bluetooth; self.lan = lan; self.tunnel = tunnel; self.transport = transport; self.assets = assets
         SentryPush.shared.transport = transport
+        HomeLinkStore.shared.transport = transport
+        CarStore.shared.transport = transport
         lan.bind(to: UserDefaults.standard.string(forKey: "galaxy.comma.identity"))
         if let credential = TunnelKeyStore.load() { try? tunnel.configure(credential) }
         tunnel.expectedDeviceID = lan.expectedDeviceID
@@ -680,14 +697,17 @@ final class AppModel: ObservableObject {
         }
     }
     func openGalaxyIfRequested() {
-        guard phoneActive, autoOpenGalaxyPending, tab == .connections else { return }
+        guard phoneActive, autoOpenGalaxyPending, tab == .connections || tab == .car else { return }
         let defaults = UserDefaults.standard
         guard defaults.object(forKey: AppPreference.openGalaxy) as? Bool != false else {
             autoOpenGalaxyPending = false
             return
         }
-        let choice = defaults.string(forKey: AppPreference.startupPage) ?? "/"
+        let choice = defaults.string(forKey: AppPreference.startupPage) ?? CompanionTab.car.rawValue
         if let screen = CompanionTab(rawValue: choice), screen != .galaxy {
+            if screen == .car, tab == .connections {
+                guard transport.connected, !pairingInProgress, !offerAudioPairing, !showAudioPairing else { return }
+            }
             autoOpenGalaxyPending = false
             guard (!screen.isDeveloperPage || developerMode), (screen != .navigation || navigationEnabled) else { return }
             tab = screen
@@ -740,6 +760,7 @@ final class AppModel: ObservableObject {
     func resetPairingForReconnect() {
         cancelPairing()
         disconnect()
+        CarStore.shared.forget()
         bluetooth.forgetSavedDevice()
         PairingKeyStore.remove()
         pairingKey = ""
@@ -987,6 +1008,8 @@ final class AppModel: ObservableObject {
     func monitor() async {
         while !Task.isCancelled {
             connectionLog.recordState("monitor", "Connection monitor: requested=\(wantsConnection); mode=\(mode.rawValue); pairing=\(pairingInProgress); selecting device=\(selectingDiscoveredComma); Bluetooth key saved=\(!pairingKey.isEmpty); Bluetooth connected=\(bluetooth.connected); connecting=\(bluetooth.connecting); scanning=\(bluetooth.isScanning); LAN connected=\(lan.connected); LAN probe active=\(lanProbeTask != nil); tunnel configured=\(tunnel.credential != nil); tunnel verified=\(tunnel.connected); tunnel probe active=\(tunnelProbeTask != nil); selected route=\(transport.label); phone active=\(phoneActive); CarPlay active=\(carPlayActive)")
+            HomeLinkStore.shared.tick(watching: phoneActive && tab == .car)
+            CarStore.shared.tick(watching: phoneActive && tab == .car)
             if wantsConnection && !pairingInProgress && !selectingDiscoveredComma {
                 if mode != .lan, !bluetooth.connected, !bluetooth.connecting, !bluetooth.isScanning,
                    Date().timeIntervalSince(lastReconnect) >= bluetooth.reconnectDelay {

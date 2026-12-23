@@ -13,6 +13,7 @@ struct ConnectionSettingsView: View {
     @ObservedObject var location: PhoneLocation
     @ObservedObject var audio: AudioPairing
     @ObservedObject private var sentry = SentryPush.shared
+    @ObservedObject private var homeLink = HomeLinkStore.shared
     @AppStorage(ShareGroup.sentryPreviewCameraKey, store: UserDefaults(suiteName: ShareGroup.id))
     private var sentryPreviewCamera = ShareGroup.SentryPreviewCamera.wide
     @ObservedObject private var tunnel: TunnelTransport
@@ -33,7 +34,7 @@ struct ConnectionSettingsView: View {
     @AppStorage("galaxy.location.hideIndicator") private var hideLocationIndicator = false
     @Namespace private var modeSelection
     @Environment(\.reduceGalacticalMotion) private var reduceMotion
-    @AppStorage(AppPreference.startupPage) private var startupPage = "/"
+    @AppStorage(AppPreference.startupPage) private var startupPage = CompanionTab.car.rawValue
     @State private var showStartupPages = false
     @State private var startupPages = StartupPage.cached
     @State private var startupSearch = ""
@@ -44,6 +45,7 @@ struct ConnectionSettingsView: View {
     @State private var advanced = false
     @SceneStorage("settings.navigationExpanded") private var navigationExpanded = false
     @SceneStorage("settings.phoneExpanded") private var phoneExpanded = false
+    @SceneStorage("settings.homeExpanded") private var homeExpanded = false
     @SceneStorage("settings.galaxyExpanded") private var galaxyExpanded = false
     @SceneStorage("settings.supportExpanded") private var supportExpanded = false
     @State private var confirmForget = false
@@ -123,6 +125,7 @@ struct ConnectionSettingsView: View {
                 NavigationMapSettings(model: model)
             }
             .onChange(of: pairing) { _, value in if value { model.autoOpenGalaxyPending = false } }
+            .sheet(isPresented: $model.showHomeLink) { HomeLinkSheet() }
             .sheet(isPresented: $showStartupPages) { startupPicker }
             .sheet(isPresented: $showToolbarOrder) {
                 let shortcuts = GalaxyToolbar.order(toolbarOrder)
@@ -214,7 +217,7 @@ struct ConnectionSettingsView: View {
                         Button { select(.galaxy) } label: { Label("Back to Galaxy", systemImage: "chevron.backward") }
                             .font(.subheadline).frame(minHeight: 44)
                     }
-                    Text(returningFromGalaxy ? "Settings" : "StarPilot BT")
+                    Text(returningFromGalaxy ? "App" : "StarPilot BT")
                         .font(.custom("Sora-Regular", size: 32, relativeTo: .largeTitle).weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                 }
@@ -230,6 +233,7 @@ struct ConnectionSettingsView: View {
             layout {
                 VStack(alignment: .leading, spacing: 12) {
                     AnyView(connectionPanel())
+                    AnyView(carSettingsRow)
                     if !model.legacyMessage.isEmpty { message(model.legacyMessage) }
                     if !server.error.isEmpty { message(server.error) }
                 }.frame(maxWidth: .infinity)
@@ -256,6 +260,24 @@ struct ConnectionSettingsView: View {
         }
         .padding(.horizontal, wide ? 28 : 20).padding(.vertical, 18)
         .frame(maxWidth: wide ? 1100 : 560).frame(maxWidth: .infinity)
+    }
+
+    private var carSettingsRow: some View {
+        Button {
+            select(.galaxy)
+            model.galaxyPage.show("/settings")
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "switch.2").foregroundStyle(accent).frame(width: 28).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Car and driving settings").font(.subheadline.weight(.semibold))
+                    Text(model.galaxyPage.newMenu && model.opened ? "In Galaxy, under Controls" : model.opened ? "In Galaxy, under Toggles" : "In Galaxy, under Toggles. Connect first.").font(.caption).foregroundStyle(muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(muted).accessibilityHidden(true)
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(!model.opened).accessibilityIdentifier("app-car-settings")
     }
 
     private var footerLinks: some View {
@@ -566,7 +588,7 @@ struct ConnectionSettingsView: View {
     }
 
     private var startupLabel: String {
-        if let tab = CompanionTab(rawValue: startupPage) { return tab.rawValue }
+        if let tab = CompanionTab(rawValue: startupPage) { return String(localized: String.LocalizationValue(tab.title)) }
         if let page = (startupPages + StartupPage.primary).first(where: { $0.id == startupPage }) { return "Galaxy · " + page.name }
         return "Galaxy · " + startupPage
     }
@@ -591,8 +613,8 @@ struct ConnectionSettingsView: View {
                     ForEach(CompanionTab.allCases.filter { tab in
                         tab != .galaxy && (!tab.isDeveloperPage || model.developerMode) &&
                         (tab != .navigation || model.navigationEnabled) &&
-                        (startupSearch.isEmpty || tab.rawValue.localizedCaseInsensitiveContains(startupSearch))
-                    }) { tab in startupOption(tab.rawValue, tab.rawValue) }
+                        (startupSearch.isEmpty || tab.title.localizedCaseInsensitiveContains(startupSearch))
+                    }) { tab in startupOption(tab.rawValue, String(localized: String.LocalizationValue(tab.title))) }
                 }
                 Section("Galaxy") {
                     ForEach(startupPages.filter { startupSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(startupSearch) }) { page in
@@ -622,6 +644,14 @@ struct ConnectionSettingsView: View {
                     Button { showMapSettings = true } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
                         .accessibilityLabel("Open navigation settings")
                         .accessibilityIdentifier("navigation-map-settings")
+                }
+            }
+            separator
+            preferenceSection("Home Assistant", expanded: $homeExpanded) {
+                row("house", title: homeLink.linked ? "Your home" : "Link your home", subtitle: homeLink.code.map { "Linked to \($0.home)" } ?? "Get the house ready as you drive home") {
+                    Button { model.showHomeLink = true } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Home Assistant")
+                        .accessibilityIdentifier("settings-home-assistant")
                 }
             }
             separator
@@ -1030,7 +1060,7 @@ private struct TunnelLoginView: UIViewRepresentable {
     }
 }
 
-private struct GalaxyQRScanner: UIViewControllerRepresentable {
+struct GalaxyQRScanner: UIViewControllerRepresentable {
     let scanned: (String) -> Void
     let failed: (String) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -1065,5 +1095,12 @@ private struct GalaxyQRScanner: UIViewControllerRepresentable {
             guard !finished else { return }; finished = true
             DispatchQueue.main.async { self.parent.failed(error) }
         }
+    }
+}
+
+enum GalaxyCamera {
+    @MainActor static func ready() async -> Bool {
+        guard DataScannerViewController.isSupported, await AVCaptureDevice.requestAccess(for: .video) else { return false }
+        return DataScannerViewController.isAvailable
     }
 }

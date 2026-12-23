@@ -253,7 +253,7 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
             else {
                 pairingIdentityMismatch = expectedDeviceID?.hasPrefix("galaxy:") == true && persistent != nil && persistent != expectedDeviceID
                 status = pairingIdentityMismatch
-                    ? "This address belongs to a different pairing identity. Select your comma in Settings to verify it."
+                    ? "This address belongs to a different pairing identity. Select your comma on the App tab to verify it."
                     : "Couldn’t verify the saved comma. Reconnect Bluetooth to confirm its identity."
                 onEvent?("Comma identity mismatch: saved=\(expectedDeviceID ?? "none"); received=\(identity ?? "none"). A legacy runtime pin needs Bluetooth verification or explicit local-only selection after a restart.")
             }

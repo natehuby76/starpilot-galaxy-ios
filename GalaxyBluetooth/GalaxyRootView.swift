@@ -22,6 +22,7 @@ struct GalaxyRootView: View {
     @ObservedObject var discovery: LANDiscovery
     @ObservedObject var galaxyPage: GalaxyPageDiagnostics
     @ObservedObject private var navigation: NavigationModel
+    @ObservedObject private var homeLink = HomeLinkStore.shared
     @State private var hasVisitedGalaxy = false
     @State private var appTabsExpanded = true
     @State private var showingAppTabsInGalaxy = false
@@ -56,7 +57,7 @@ struct GalaxyRootView: View {
             .background {
                 AppPageEdgeSwipes(enabled: !editorFocused && scenePhase == .active) { fromLeft in
                     let forward = layoutDirection == .rightToLeft ? fromLeft : !fromLeft
-                    let pages: [CompanionTab] = [.galaxy, .navigation, .connections].filter {
+                    let pages: [CompanionTab] = CompanionTab.main(navigation: true).filter {
                         ($0 != .galaxy || model.opened) && ($0 != .navigation || model.navigationEnabled)
                     }
                     guard let index = pages.firstIndex(of: page) else { return }
@@ -109,14 +110,19 @@ struct GalaxyRootView: View {
                 }
                 if model.navigationEnabled && page == .navigation {
                     NavigationHome(connection: model.navigationServices.connection, navigation: model.navigationServices.navigation, saved: model.navigationServices.saved, selectAppTab: select, submitReport: presentReport) { select(.connections) }
+                } else if page == .car {
+                    CarView(model: model, select: select)
                 } else if page == .logs {
                     DeveloperLogsView(model: model, log: model.connectionLog, back: { select(.connections) }, submitReport: presentReport)
                 } else if model.developerMode && (page == .live || page == .diagnostics) {
                     CompanionView(diagnostics: model.diagnostics)
-                } else if page == .connections || !model.opened {
+                } else if page == .connections || !model.opened && page != .car {
                     ConnectionSettingsView(model: model, returningFromGalaxy: hasVisitedGalaxy, select: select, submitReport: presentReport)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    HomeOfferBanner(hidden: page == .car || editorFocused).animation(motionDisabled ? nil : .snappy, value: homeLink.offer?.id)
+                }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if !usesAdaptiveChrome && !editorFocused && page != .navigation {
@@ -142,6 +148,7 @@ struct GalaxyRootView: View {
                             compactIconOnly: true, statusModel: model, keepsExpanded: showingAppTabsInGalaxy, select: select)
                     }
                 }.padding(.horizontal, 14)
+                .background(alignment: .top) { if page == .car { GalaxyTopFade() } }
             }
         }
         .background {
@@ -206,6 +213,16 @@ struct GalaxyRootView: View {
                 nav.refreshPreviewPosition()
                 model.tab = .navigation
                 return
+            }
+            if let text = ProcessInfo.processInfo.environment["CAR_UI_FIXTURE"], let status = try? JSONDecoder().decode(CarStatus.self, from: Data(text.utf8)) {
+                CarStore.shared.preview(status)
+                model.tab = .car
+            }
+            if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--preview-home"),
+               let text = ProcessInfo.processInfo.environment["HOME_UI_FIXTURE"], let snapshot = try? JSONDecoder().decode(HomeSnapshot.self, from: Data(text.utf8)) {
+                homeLink.preview(snapshot)
+                let page = ProcessInfo.processInfo.arguments.dropFirst(index + 1).first
+                if page != "galaxy" { model.tab = page == "settings" ? .connections : .car }
             }
             if ProcessInfo.processInfo.arguments.contains("--preview-galaxy") {
                 if let fixture = ProcessInfo.processInfo.environment["GALAXY_UI_FIXTURE"] {

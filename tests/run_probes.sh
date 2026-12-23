@@ -56,6 +56,7 @@ probe lan-pairing-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/GalaxyRequest
 
 probe secretgood-lan-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/HTTP.swift GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/NetworkTransport.swift GalaxyBluetooth/PrivateLANHTTP.swift tests/SecretGoodLANRegression.swift
 python3 tests/check_lan_contract.py
+python3 tests/check_forget_reset.py
 probe secretgood-assets-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/HTTP.swift GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/NetworkTransport.swift GalaxyBluetooth/PrivateLANHTTP.swift GalaxyBluetooth/GalaxyAssetStore.swift tests/SecretGoodAssetsRegression.swift
 
 python3 tests/extract_legacy_link.py "$test_dir/LegacyLinkProbe.swift"
@@ -84,6 +85,9 @@ probe share-relay-tests GalaxyBluetooth/SharedDestination.swift GalaxyBluetooth/
 
 probe tunnel-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/HTTP.swift GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/NetworkTransport.swift GalaxyBluetooth/PrivateLANHTTP.swift tests/TunnelRegression.swift
 
+probe home-link-tests GalaxyBluetooth/HomeLink.swift tests/HomeLinkRegression.swift
+probe car-status-tests GalaxyBluetooth/CarStatus.swift tests/CarStatusRegression.swift
+
 python3 tests/check_connection_log.py
 python3 tests/check_report_budget.py
 python3 tests/check_download_policy.py
@@ -91,5 +95,7 @@ python3 tests/check_download_policy.py
 python3 tests/check_navigation_recovery.py
 
 python3 tests/check_sentry_push.py
+
+python3 tests/check_crash_capture.py
 
 finish
