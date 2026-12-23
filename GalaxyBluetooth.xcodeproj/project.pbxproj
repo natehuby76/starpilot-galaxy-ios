@@ -134,6 +134,7 @@ D15C00000000000000000901 = {isa = PBXBuildFile; fileRef = D15C000000000000000009
 		D15C0000000000000000A001 /* HomeLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C0000000000000000A002 /* HomeLink.swift */; };
 		D15C0000000000000000A101 /* HomeLinkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C0000000000000000A102 /* HomeLinkStore.swift */; };
 		D15C0000000000000000A201 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C0000000000000000A202 /* HomeView.swift */; };
+		D15C0000000000000000A601 /* GalaxyStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C0000000000000000A602 /* GalaxyStyle.swift */; };
 		D15C0000000000000000A501 /* CarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C0000000000000000A502 /* CarView.swift */; };
 		D15C0000000000000000A401 /* CarStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C0000000000000000A402 /* CarStore.swift */; };
 		D15C0000000000000000A301 /* CarStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C0000000000000000A302 /* CarStatus.swift */; };
@@ -216,6 +217,7 @@ D15C00000000000000000902 = {isa = PBXFileReference; lastKnownFileType = sourceco
 		D15C0000000000000000A002 /* HomeLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeLink.swift; sourceTree = "<group>"; };
 		D15C0000000000000000A102 /* HomeLinkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeLinkStore.swift; sourceTree = "<group>"; };
 		D15C0000000000000000A202 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		D15C0000000000000000A602 /* GalaxyStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalaxyStyle.swift; sourceTree = "<group>"; };
 		D15C0000000000000000A502 /* CarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarView.swift; sourceTree = "<group>"; };
 		D15C0000000000000000A402 /* CarStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarStore.swift; sourceTree = "<group>"; };
 		D15C0000000000000000A302 /* CarStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarStatus.swift; sourceTree = "<group>"; };
@@ -272,6 +274,7 @@ AB3400000000000000000005 = {isa = PBXBuildFile; productRef = AB34000000000000000
 				D15C0000000000000000A002 /* HomeLink.swift */,
 				D15C0000000000000000A102 /* HomeLinkStore.swift */,
 				D15C0000000000000000A202 /* HomeView.swift */,
+				D15C0000000000000000A602 /* GalaxyStyle.swift */,
 				D15C0000000000000000A502 /* CarView.swift */,
 				D15C0000000000000000A402 /* CarStore.swift */,
 				D15C0000000000000000A302 /* CarStatus.swift */,
@@ -445,6 +448,7 @@ CE9020010000000000000001,
 				D15C0000000000000000A001 /* HomeLink.swift in Sources */,
 				D15C0000000000000000A101 /* HomeLinkStore.swift in Sources */,
 				D15C0000000000000000A201 /* HomeView.swift in Sources */,
+				D15C0000000000000000A601 /* GalaxyStyle.swift in Sources */,
 				D15C0000000000000000A501 /* CarView.swift in Sources */,
 				D15C0000000000000000A401 /* CarStore.swift in Sources */,
 				D15C0000000000000000A301 /* CarStatus.swift in Sources */,

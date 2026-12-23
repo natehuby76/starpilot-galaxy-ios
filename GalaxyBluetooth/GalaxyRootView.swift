@@ -149,7 +149,7 @@ struct GalaxyRootView: View {
                             compactIconOnly: true, statusModel: model, keepsExpanded: showingAppTabsInGalaxy, select: select)
                     }
                 }.padding(.horizontal, 14)
-                .background(alignment: .top) { if page != .galaxy { CompanionTopBackdrop() } }
+                .background(alignment: .top) { if page == .car { GalaxyTopFade() } else if page != .galaxy { CompanionTopBackdrop() } }
             }
         }
         .background {

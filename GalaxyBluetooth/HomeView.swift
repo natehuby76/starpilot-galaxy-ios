@@ -1,29 +1,6 @@
 import SwiftUI
 import MapKit
 
-struct HomePanel: ViewModifier {
-    @Environment(\.colorScheme) private var scheme
-    var prominent = false
-    var compact = false
-    var inset: CGFloat = 16
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        content.padding(.horizontal, compact ? 14 : inset).padding(.vertical, compact ? 6 : inset).frame(maxWidth: .infinity, alignment: .leading)
-            .background(scheme == .dark ? StarPilotTheme.panel : Color(red: 0.97, green: 0.95, blue: 1), in: shape)
-            .overlay(shape.strokeBorder(StarPilotTheme.accent.opacity(prominent ? 0.7 : 0.22), lineWidth: prominent ? 1.5 : 1).allowsHitTesting(false))
-    }
-}
-
-private struct HomePrimaryButton: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.body.weight(.semibold)).multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, minHeight: 50).padding(.horizontal, 12)
-            .foregroundStyle(.white)
-            .background(StarPilotTheme.guidance.opacity(enabled ? configuration.isPressed ? 0.8 : 1 : 0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}
-
 /// The offer itself. One tap answers it, so it ignores taps for a moment after sliding in under a finger.
 struct HomeOfferCard: View {
     @ObservedObject var store: HomeLinkStore
@@ -34,8 +11,8 @@ struct HomeOfferCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: offer.title).font(.headline)
-                    Text(verbatim: offer.message).font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim: offer.title).font(.title3.weight(.bold)).foregroundStyle(GalaxyStyle.text)
+                    Text(verbatim: offer.message).font(.subheadline).foregroundStyle(GalaxyStyle.muted)
                 }
                 Spacer(minLength: 8)
                 Button { Task { await store.perform(.dismiss, offer: offer) } } label: {
@@ -60,8 +37,8 @@ struct HomeOfferCard: View {
 
     private func action(_ title: LocalizedStringKey, busy: HomeAction, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
-            if store.working == busy { ProgressView().tint(.white) } else { Text(title) }
-        }.buttonStyle(HomePrimaryButton()).disabled(store.working != nil).allowsHitTesting(ready)
+            if store.working == busy { ProgressView().tint(GalaxyStyle.onPrimary) } else { Text(title) }
+        }.buttonStyle(GalaxyButton(wide: true)).disabled(store.working != nil).allowsHitTesting(ready)
     }
 }
 
@@ -92,42 +69,42 @@ struct HouseSection: View {
             if store.stale {
                 Label {
                     Text("Last heard from your home \(store.updatedAt ?? .distantPast, format: .relative(presentation: .named)).")
-                } icon: { Image(systemName: "wifi.exclamationmark") }.font(.footnote).foregroundStyle(.secondary)
+                } icon: { Image(systemName: "wifi.exclamationmark") }.font(.footnote).foregroundStyle(GalaxyStyle.muted)
             }
             if let problem = store.problem {
-                Label(problem, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(.orange)
+                Label(problem, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(GalaxyStyle.warning)
             }
             if let briefing = home.briefing { briefingCard(briefing) }
+            GalaxyLabel(verbatim: home.name ?? store.code?.home ?? "", large: true).padding(.top, 14)
             houseCard(home).modifier(OpenDoorPrompt(door: $openingDoor))
             if let offload = home.offload { offloadCard(offload) }
         } else {
-            Label("Waiting for your home", systemImage: "house").font(.footnote).foregroundStyle(.secondary)
+            Label("Waiting for your home", systemImage: "house").font(.footnote).foregroundStyle(GalaxyStyle.muted)
         }
     }
 
     private func houseCard(_ home: HomeSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(verbatim: home.name ?? store.code?.home ?? "").font(.headline)
             ForEach(home.doors) { doorRow($0) }
             Button { Task { await store.perform(.arrival) } } label: {
-                Label("Get the house ready", systemImage: "house.fill").frame(maxWidth: .infinity, minHeight: 36)
-            }.buttonStyle(.bordered).tint(StarPilotTheme.readable).disabled(store.working != nil || store.stale)
-        }.modifier(HomePanel())
+                Label("Get the house ready", systemImage: "house")
+            }.buttonStyle(GalaxyButton(tonal: true, wide: true)).disabled(store.working != nil || store.stale)
+        }.modifier(GalaxyCard())
     }
 
     private func doorRow(_ door: HomeSnapshot.Door) -> some View {
         HStack(spacing: 12) {
             Image(systemName: door.closed ? "door.garage.closed" : "door.garage.open").font(.title3)
-                .foregroundStyle(door.closed ? StarPilotTheme.readable : .orange).frame(width: 30)
+                .foregroundStyle(door.closed ? GalaxyStyle.primary : GalaxyStyle.warning).frame(width: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: door.name).font(.body.weight(.medium))
-                Text(doorState(door)).font(.subheadline).foregroundStyle(.secondary)
+                Text(doorState(door)).font(.subheadline).foregroundStyle(GalaxyStyle.muted)
             }
             Spacer()
             if door.known && !door.moving {
                 Button(door.closed ? "Open" : "Close") {
                     if door.closed { openingDoor = door } else { Task { await store.perform(.garageClose, door: door.id) } }
-                }.buttonStyle(.bordered).tint(StarPilotTheme.readable).controlSize(.large).disabled(store.working != nil || store.stale)
+                }.buttonStyle(GalaxyButton(tonal: true)).disabled(store.working != nil || store.stale)
             } else if door.moving { ProgressView() }
         }
     }
@@ -144,14 +121,14 @@ struct HouseSection: View {
 
     private func briefingCard(_ briefing: HomeSnapshot.Briefing) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: briefing.title).font(.headline)
+            GalaxyLabel(verbatim: briefing.title)
             ForEach(briefing.lines, id: \.self) { Text(verbatim: $0).font(.subheadline) }
-        }.modifier(HomePanel())
+        }.modifier(GalaxyCard())
     }
 
     private func offloadCard(_ offload: HomeSnapshot.Offload) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "tray.and.arrow.down").foregroundStyle(StarPilotTheme.readable).frame(width: 30)
+            Image(systemName: "tray.and.arrow.down").foregroundStyle(GalaxyStyle.primary).frame(width: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Drive logs").font(.body.weight(.medium))
                 Group {
@@ -163,10 +140,10 @@ struct HouseSection: View {
                         if let finished = offload.finished { Text("Copied \(Date(timeIntervalSince1970: finished), format: .relative(presentation: .named))") }
                         else { Text("Copied after you park at home") }
                     }
-                }.font(.subheadline).foregroundStyle(.secondary)
+                }.font(.subheadline).foregroundStyle(GalaxyStyle.muted)
             }
             Spacer(minLength: 0)
-        }.modifier(HomePanel())
+        }.modifier(GalaxyCard())
     }
 }
 

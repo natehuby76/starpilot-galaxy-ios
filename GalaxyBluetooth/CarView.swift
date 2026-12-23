@@ -26,18 +26,20 @@ struct CarView: View {
         TimelineView(.periodic(from: .now, by: 20)) { clock in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    header(at: clock.date)
                     connectionRow
-                    headline(at: clock.date)
-                    if let offer = house.offer { HomeOfferCard(store: house, offer: offer).modifier(HomePanel(prominent: true)) }
-                    if let place { map(place, at: clock.date) }
+                    if let offer = house.offer { HomeOfferCard(store: house, offer: offer).modifier(GalaxyCard(featured: true)) }
+                    if let place { map(place) }
                     if model.navigationEnabled { nextCard(at: clock.date) }
                     if house.linked { HouseSection() }
                     if let drive { DriveCard(drive: drive, metric: metric) }
+                    GalaxyLabel("Galaxy", large: true).padding(.top, 14)
                     shortcuts
                 }
                 .frame(maxWidth: 640).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 32).frame(maxWidth: .infinity)
             }
         }
+        .background { GalaxyBackdrop() }
         .refreshable {
             await car.refresh()
             await house.refresh()
@@ -54,11 +56,13 @@ struct CarView: View {
 
     private var connecting: Bool { model.pairingInProgress || bluetooth.connecting || bluetooth.isScanning }
 
+    private var dot: Color { model.transport.connected ? GalaxyStyle.success : connecting ? GalaxyStyle.warning : GalaxyStyle.offline }
+
     private var connectionRow: some View {
         HStack(spacing: 10) {
             Button { select(.connections) } label: {
                 HStack(spacing: 10) {
-                    Circle().fill(model.transport.connected ? .green : connecting ? .orange : .secondary).frame(width: 9, height: 9)
+                    Circle().fill(dot).frame(width: 8, height: 8).shadow(color: model.transport.connected ? dot : .clear, radius: 4)
                     connectionText.font(.subheadline.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
                     if model.transport.connected || !model.hasSavedComma {
@@ -67,10 +71,10 @@ struct CarView: View {
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("Connection settings").accessibilityIdentifier("car-connection")
             if !model.transport.connected && model.hasSavedComma {
-                if connecting { ProgressView().controlSize(.small) }
-                else { Button("Connect") { model.connect() }.font(.subheadline.weight(.semibold)).buttonStyle(.bordered).tint(StarPilotTheme.readable) }
+                if connecting { ProgressView().controlSize(.small).tint(GalaxyStyle.primary) }
+                else { Button("Connect") { model.connect() }.font(.subheadline.weight(.semibold)).buttonStyle(GalaxyButton(tonal: true)) }
             }
-        }.modifier(HomePanel(compact: true))
+        }.padding(.vertical, -10).modifier(GalaxyCard())
     }
 
     private var connectionText: Text {
@@ -81,7 +85,7 @@ struct CarView: View {
         case nil:
             if !model.hasSavedComma { Text("Set up your comma") }
             else if connecting { Text("Looking for your comma…") }
-            else if model.wantsConnection { Text("Comma asleep or out of reach") }
+            else if model.wantsConnection { Text("Comma asleep or away") }
             else { Text("Disconnected") }
         }
     }
@@ -112,21 +116,26 @@ struct CarView: View {
             .distance(from: CLLocation(latitude: home.latitude, longitude: home.longitude)) < 150
     }
 
-    private func headline(at now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            title(at: now).font(StarPilotTheme.title(28).weight(.semibold)).accessibilityAddTraits(.isHeader)
-            if let alert = alerts.first, let text = Self.alert(alert) {
-                Label(text, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(.orange)
+    private func header(at now: Date) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                title(at: now).font(.largeTitle.weight(.bold)).foregroundStyle(GalaxyStyle.text).accessibilityAddTraits(.isHeader)
+                if let seen {
+                    HStack(spacing: 5) {
+                        if fresh(seen, now) { Text("Live") } else { Text("Updated \(Date(timeIntervalSince1970: seen), format: .relative(presentation: .named))") }
+                        if let voltage = car.status?.voltage, voltage > 0 { Text(verbatim: "·"); Text("Battery \(voltage.formatted(.number.precision(.fractionLength(1)))) V") }
+                    }.font(.subheadline).foregroundStyle(GalaxyStyle.muted)
+                } else {
+                    Text("Your car shows here after its first connection.").font(.subheadline).foregroundStyle(GalaxyStyle.muted)
+                }
+                if let alert = alerts.first, let text = Self.alert(alert) {
+                    Label(text, systemImage: "exclamationmark.triangle").font(.subheadline.weight(.medium)).foregroundStyle(GalaxyStyle.warning)
+                }
             }
-            if let seen {
-                HStack(spacing: 5) {
-                    if fresh(seen, now) { Text("Live") } else { Text("Updated \(Date(timeIntervalSince1970: seen), format: .relative(presentation: .named))") }
-                    if let voltage = car.status?.voltage, voltage > 0 { Text(verbatim: "·"); Text("Battery \(voltage.formatted(.number.precision(.fractionLength(1)))) V") }
-                }.font(.subheadline).foregroundStyle(.secondary)
-            } else {
-                Text("Your car shows here after its first connection.").font(.subheadline).foregroundStyle(.secondary)
-            }
-        }.padding(.horizontal, 4).padding(.vertical, 4)
+            Spacer(minLength: 0)
+            Image("StarPilotMark").resizable().scaledToFit().frame(width: 46, height: 46).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: GalaxyStyle.primary.opacity(0.45), radius: 8).accessibilityHidden(true)
+        }.padding(.top, 6).padding(.bottom, 6)
     }
 
     private func fresh(_ seen: Double, _ now: Date) -> Bool { now.timeIntervalSince1970 - seen < 90 }
@@ -155,17 +164,21 @@ struct CarView: View {
         }
     }
 
-    private func map(_ place: Place, at now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func map(_ place: Place) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             Map(position: .constant(.region(MKCoordinateRegion(center: place.coordinate, latitudinalMeters: 500, longitudinalMeters: 500))), interactionModes: []) {
-                Marker("Your car", systemImage: "car.fill", coordinate: place.coordinate).tint(StarPilotTheme.accent)
+                Marker("Your car", systemImage: "car.fill", coordinate: place.coordinate).tint(GalaxyStyle.primary)
             }
-            .frame(height: 150).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)).accessibilityHidden(true)
+            .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
+            .frame(height: 160).accessibilityHidden(true)
             if state != "driving" {
-                Button { walk(to: place.coordinate) } label: { Label("Directions to the car", systemImage: "figure.walk").frame(minHeight: 44) }
-                    .font(.subheadline.weight(.medium)).tint(StarPilotTheme.readable).padding(.horizontal, 8)
+                Rectangle().fill(GalaxyStyle.divider).frame(height: 1)
+                Button { walk(to: place.coordinate) } label: {
+                    HStack(spacing: 6) { Text("Directions to the car"); Image(systemName: "arrow.right").font(.footnote).accessibilityHidden(true) }
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(GalaxyStyle.primary).padding(.horizontal, 18)
             }
-        }.modifier(HomePanel(inset: 8))
+        }.clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)).modifier(GalaxyCard(padding: 0))
     }
 
     private func walk(to place: CLLocationCoordinate2D) {
@@ -201,14 +214,14 @@ struct CarView: View {
     private func next(title: String, detail: Text, button: LocalizedStringKey, busy: Bool = false, action: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Next up").font(.footnote).foregroundStyle(.secondary)
-                Text(verbatim: title).font(.body.weight(.semibold)).lineLimit(2)
-                detail.font(.subheadline).foregroundStyle(.secondary)
+                GalaxyLabel("Next up").padding(.bottom, 4)
+                Text(verbatim: title).font(.title3.weight(.bold)).lineLimit(2)
+                detail.font(.subheadline).foregroundStyle(GalaxyStyle.muted)
             }
             Spacer(minLength: 0)
-            Button(action: action) { if busy { ProgressView() } else { Text(button) } }
-                .buttonStyle(.bordered).controlSize(.large).tint(StarPilotTheme.readable).disabled(busy).accessibilityIdentifier("car-next")
-        }.modifier(HomePanel())
+            Button(action: action) { if busy { ProgressView().tint(GalaxyStyle.onPrimary) } else { Text(button) } }
+                .buttonStyle(GalaxyButton()).disabled(busy).accessibilityIdentifier("car-next")
+        }.modifier(GalaxyCard())
     }
 
     // MARK: Drive and shortcuts
@@ -238,11 +251,11 @@ struct CarView: View {
             select(.galaxy)
             model.galaxyPage.show(path)
         } label: {
-            VStack(spacing: 6) {
-                Image(systemName: icon).font(.body).foregroundStyle(StarPilotTheme.readable).frame(height: 22)
-                Text(name).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
-            }.frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
-        }.buttonStyle(.plain).modifier(HomePanel(inset: 6))
+            VStack(spacing: 8) {
+                Image(systemName: icon).font(.title2).foregroundStyle(GalaxyStyle.primary).frame(height: 28)
+                Text(name).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
+            }.frame(maxWidth: .infinity, minHeight: 76).contentShape(Rectangle())
+        }.buttonStyle(.plain).modifier(GalaxyCard(padding: 6))
     }
 }
 
@@ -251,29 +264,19 @@ struct DriveCard: View {
     let metric: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Last drive").font(.headline)
-                Spacer()
-                Text(Date(timeIntervalSince1970: drive.end), format: .relative(presentation: .named)).font(.footnote).foregroundStyle(.secondary)
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), alignment: .leading)], alignment: .leading, spacing: 12) {
-                stat(metric ? "\(drive.distanceKm.formatted(.number.precision(.fractionLength(1)))) km"
-                     : "\((drive.distanceKm / 1.609344).formatted(.number.precision(.fractionLength(1)))) mi", "Distance")
-                stat("\(drive.minutes) min", "Drive time")
-                stat("\(drive.assistedPercent)%", "Assisted")
-                if let takeovers = drive.takeovers { stat("\(takeovers)", "Takeovers") }
+        VStack(alignment: .leading, spacing: 14) {
+            GalaxyLabel("Last drive")
+            Text(Date(timeIntervalSince1970: drive.end), format: .dateTime.month(.abbreviated).day().hour().minute()).font(.subheadline).foregroundStyle(GalaxyStyle.muted)
+            LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], alignment: .leading, spacing: 14) {
+                GalaxyStat(value: metric ? "\(drive.distanceKm.formatted(.number.precision(.fractionLength(1)))) km"
+                           : "\((drive.distanceKm / 1.609344).formatted(.number.precision(.fractionLength(1)))) mi", label: "distance")
+                GalaxyStat(value: "\(drive.minutes) min", label: "duration")
+                GalaxyStat(value: "\(drive.assistedPercent)%", label: "engaged")
+                if let takeovers = drive.takeovers { GalaxyStat(value: "\(takeovers)", label: "takeovers") }
                 if let energy = drive.energy, let unit = drive.energyUnit {
-                    stat("\(energy.formatted(.number.precision(.fractionLength(1)))) \(unit)", unit == "kWh" ? "Energy, estimated" : "Fuel, estimated")
+                    GalaxyStat(value: "\(energy.formatted(.number.precision(.fractionLength(1)))) \(unit)", label: unit == "kWh" ? "energy, estimated" : "fuel, estimated")
                 }
             }
-        }.modifier(HomePanel())
-    }
-
-    private func stat(_ value: String, _ label: LocalizedStringKey) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(verbatim: value).font(.title3.weight(.semibold)).monospacedDigit()
-            Text(label).font(.footnote).foregroundStyle(.secondary)
-        }.accessibilityElement(children: .combine)
+        }.modifier(GalaxyCard(featured: true))
     }
 }
