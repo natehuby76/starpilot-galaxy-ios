@@ -18850,118 +18850,206 @@
         }
       }
     },
-    "In Home Assistant" : {
+    "Get StarPilot from HACS" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En Home Assistant"
+            "value" : "Consigue StarPilot en HACS"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dans Home Assistant"
+            "value" : "Obtenir StarPilot dans HACS"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Home Assistant에서"
+            "value" : "HACS에서 StarPilot 받기"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 Home Assistant 中"
+            "value" : "从 HACS 获取 StarPilot"
           }
         }
       }
     },
-    "Add the StarPilot integration" : {
+    "Download it, then restart Home Assistant." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Añade la integración StarPilot"
+            "value" : "Descárgalo y reinicia Home Assistant."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ajoutez l’intégration StarPilot"
+            "value" : "Téléchargez-le, puis redémarrez Home Assistant."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "StarPilot 통합 구성요소를 추가하세요"
+            "value" : "다운로드한 다음 Home Assistant를 다시 시작하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "添加 StarPilot 集成"
+            "value" : "下载后重新启动 Home Assistant。"
           }
         }
       }
     },
-    "Open its settings and choose Link a phone" : {
+    "Add your comma" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abre sus ajustes y elige Link a phone"
+            "value" : "Añade tu comma"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ouvrez ses réglages et choisissez Link a phone"
+            "value" : "Ajouter votre comma"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "설정을 열고 Link a phone을 선택하세요"
+            "value" : "comma 추가"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开其设置并选择 Link a phone"
+            "value" : "添加你的 comma"
           }
         }
       }
     },
-    "Scan the code here" : {
+    "Home Assistant finds it when it’s awake at home. Then tap Open StarPilot there." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escanea el código aquí"
+            "value" : "Home Assistant lo encuentra cuando está encendido en casa. Luego toca allí Open StarPilot."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scannez le code ici"
+            "value" : "Home Assistant le trouve quand il est allumé à la maison. Touchez ensuite Open StarPilot."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "여기에서 코드를 스캔하세요"
+            "value" : "집에서 켜져 있으면 Home Assistant가 찾아냅니다. 그런 다음 그곳에서 Open StarPilot을 탭하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在此扫描二维码"
+            "value" : "comma 在家中唤醒时，Home Assistant 会找到它。然后在那里轻点 Open StarPilot。"
           }
         }
       }
     },
+    "On this iPhone" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En este iPhone"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur cet iPhone"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone에서"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这部 iPhone 上"
+          }
+        }
+      }
+    },
+    "These open your Home Assistant." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se abren en tu Home Assistant."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ces liens ouvrent votre Home Assistant."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자의 Home Assistant에서 열립니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些会打开你的 Home Assistant。"
+          }
+        }
+      }
+    },
+    "Code on another screen?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿El código está en otra pantalla?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le code est sur un autre écran ?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드가 다른 화면에 있나요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代码在另一个屏幕上？"
+          }
+        }
+      }
+    },
+
+
+
+
     "Scan code" : {
       "localizations" : {
         "es" : {

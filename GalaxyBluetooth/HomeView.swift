@@ -178,15 +178,18 @@ struct HomeLinkSheet: View {
                     Section {
                         Text("Get the house ready as you drive home, open the garage with one tap, and see where the car is.")
                     }
-                    Section("In Home Assistant") {
-                        Label("Add the StarPilot integration", systemImage: "1.circle")
-                        Label("Open its settings and choose Link a phone", systemImage: "2.circle")
-                        Label("Scan the code here", systemImage: "3.circle")
-                    }
+                    Section {
+                        step("1.circle.fill", "Get StarPilot from HACS", "Download it, then restart Home Assistant.",
+                             "https://my.home-assistant.io/redirect/hacs_repository/?owner=natehuby76&repository=starpilot-home-assistant&category=integration")
+                            .accessibilityIdentifier("home-get")
+                        step("2.circle.fill", "Add your comma", "Home Assistant finds it when it’s awake at home. Then tap Open StarPilot there.",
+                             "https://my.home-assistant.io/redirect/config_flow_start/?domain=starpilot")
+                            .accessibilityIdentifier("home-add")
+                    } header: { Text("On this iPhone") } footer: { Text("These open your Home Assistant.") }
                     Section {
                         if linking { HStack(spacing: 10) { ProgressView(); Text("Linking…") } }
                         else { Button("Scan code", systemImage: "qrcode.viewfinder") { scan() }.accessibilityIdentifier("home-scan") }
-                    } footer: { if let problem = store.problem { Text(problem).foregroundStyle(.orange) } }
+                    } header: { Text("Code on another screen?") } footer: { if let problem = store.problem { Text(problem).foregroundStyle(.orange) } }
                 }
             }
             .navigationTitle("Home Assistant").navigationBarTitleDisplayMode(.inline)
@@ -206,6 +209,20 @@ struct HomeLinkSheet: View {
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } } }
                 }
             }
+        }
+    }
+
+    private func step(_ icon: String, _ title: LocalizedStringKey, _ detail: LocalizedStringKey, _ address: String) -> some View {
+        Link(destination: URL(string: address)!) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.title3).foregroundStyle(GalaxyStyle.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(Color.primary)
+                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+            }.multilineTextAlignment(.leading)
         }
     }
 
