@@ -231,6 +231,7 @@ struct NavigationMapSettings: View {
         NavigationStack {
             Form {
                 trips.listRowBackground(menuPanel)
+                CalendarSettings().listRowBackground(menuPanel)
                 Section {
                     settingLink("Comma settings", icon: "car.fill", detail: "Google Routes, Mapbox and GPS") {
                         CommaNavigationPreferences(connection: model.navigationServices.connection)
