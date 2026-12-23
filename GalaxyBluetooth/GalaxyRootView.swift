@@ -22,6 +22,7 @@ struct GalaxyRootView: View {
     @ObservedObject var discovery: LANDiscovery
     @ObservedObject var galaxyPage: GalaxyPageDiagnostics
     @ObservedObject private var navigation: NavigationModel
+    @ObservedObject private var homeLink = HomeLinkStore.shared
     @State private var hasVisitedGalaxy = false
     @State private var appTabsExpanded = true
     @State private var showingAppTabsInGalaxy = false
@@ -30,7 +31,7 @@ struct GalaxyRootView: View {
     @AppStorage(GalaxyToolbar.orderKey) private var galaxyToolbarOrder = ""
     private var motionDisabled: Bool { reduceMotion || !galacticalAnimations || scenePhase != .active }
     @AppStorage("galaxy.galacticalAnimations") private var galacticalAnimations = true
-    private var page: CompanionTab { model.tab == .galaxy && !model.opened ? .connections : model.tab }
+    private var page: CompanionTab { (model.tab == .galaxy && !model.opened) || (model.tab == .home && !homeLink.linked) ? .connections : model.tab }
     @Environment(\.colorScheme) private var systemColorScheme
     private var chromeBackground: LinearGradient {
         let dark = systemColorScheme == .dark
@@ -57,8 +58,8 @@ struct GalaxyRootView: View {
             .background {
                 AppPageEdgeSwipes(enabled: !editorFocused && scenePhase == .active) { fromLeft in
                     let forward = layoutDirection == .rightToLeft ? fromLeft : !fromLeft
-                    let pages: [CompanionTab] = [.galaxy, .navigation, .connections].filter {
-                        ($0 != .galaxy || model.opened) && ($0 != .navigation || model.navigationEnabled)
+                    let pages: [CompanionTab] = [.galaxy, .navigation, .home, .connections].filter {
+                        ($0 != .galaxy || model.opened) && ($0 != .navigation || model.navigationEnabled) && ($0 != .home || homeLink.linked)
                     }
                     guard let index = pages.firstIndex(of: page) else { return }
                     let next = index + (forward ? 1 : -1)
@@ -110,14 +111,19 @@ struct GalaxyRootView: View {
                 }
                 if model.navigationEnabled && page == .navigation {
                     NavigationHome(connection: model.navigationServices.connection, navigation: model.navigationServices.navigation, saved: model.navigationServices.saved, selectAppTab: select, submitReport: presentReport, close: { select(pageBeforeNavigation) }) { select(.connections) }
+                } else if page == .home {
+                    HomeView()
                 } else if page == .logs {
                     DeveloperLogsView(model: model, log: model.connectionLog, back: { select(.connections) }, submitReport: presentReport)
                 } else if model.developerMode && (page == .live || page == .diagnostics) {
                     CompanionView(diagnostics: model.diagnostics)
-                } else if page == .connections || !model.opened {
+                } else if page == .connections || (!model.opened && page != .home) {
                     ConnectionSettingsView(model: model, returningFromGalaxy: hasVisitedGalaxy, select: select, submitReport: presentReport)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    HomeOfferBanner(hidden: page == .home || editorFocused).animation(motionDisabled ? nil : .snappy, value: homeLink.offer?.id)
+                }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if !usesAdaptiveChrome && !editorFocused && page != .navigation {
@@ -212,6 +218,12 @@ struct GalaxyRootView: View {
                 nav.destination = NavigationPlace(item: item)
                 nav.refreshPreviewPosition()
                 model.tab = .navigation
+                return
+            }
+            if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--preview-home"),
+               let text = ProcessInfo.processInfo.environment["HOME_UI_FIXTURE"], let snapshot = try? JSONDecoder().decode(HomeSnapshot.self, from: Data(text.utf8)) {
+                homeLink.preview(snapshot)
+                model.tab = ProcessInfo.processInfo.arguments.dropFirst(index + 1).first == "settings" ? .connections : .home
                 return
             }
             if ProcessInfo.processInfo.arguments.contains("--preview-galaxy") {

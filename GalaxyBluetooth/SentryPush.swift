@@ -210,6 +210,7 @@ final class SentryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
             Task { @MainActor in completion(AppModel.shared.navigationServices.navigation.navigating ? [] : [.banner, .sound, .list]) }
             return
         }
+        if type == HomeLinkStore.notificationType { completion([.banner, .list]); return }
         Task { @MainActor in completion(test ? [.banner, .list] : SentryPush.shared.enabled ? [.banner, .sound, .list] : []) }
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
@@ -221,6 +222,13 @@ final class SentryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
             let name = info["name"] as? String ?? "Destination", address = info["address"] as? String ?? ""
             Task { @MainActor in
                 CalendarPlaces.shared.open(name: name, address: address, latitude: latitude, longitude: longitude)
+                completion()
+            }
+            return
+        }
+        if info["type"] as? String == HomeLinkStore.notificationType {
+            Task { @MainActor in
+                AppModel.shared.tab = .home
                 completion()
             }
             return

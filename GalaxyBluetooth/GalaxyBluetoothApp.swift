@@ -11,17 +11,24 @@ struct GalaxyBluetoothApp: App {
     @UIApplicationDelegateAdaptor(SentryAppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel.shared
     @AppStorage("galaxy.app.language") private var language = "en"
-    var body: some Scene { WindowGroup { GalaxyRootView(model: model).environment(\.locale, Locale(identifier: language)).onOpenURL { ShareInbox.shared.receive($0, model: model) }.modifier(ShareNotice()).task { DetectorOffloadService.shared.applyPreference() } } }
+    var body: some Scene { WindowGroup { GalaxyRootView(model: model).environment(\.locale, Locale(identifier: language)).onOpenURL { url in
+        if HomeLinkStore.handles(url) { Task { model.tab = await HomeLinkStore.shared.link(url.absoluteString) ? .home : .connections; model.showHomeLink = !HomeLinkStore.shared.linked } }
+        else { ShareInbox.shared.receive(url, model: model) }
+    }.modifier(ShareNotice()).modifier(HomeNotice()).task { DetectorOffloadService.shared.applyPreference() } } }
 }
 
 enum CompanionTab: String, CaseIterable, Identifiable {
-    case galaxy = "Galaxy", navigation = "Navigation", live = "Live View", diagnostics = "Diagnostics", logs = "Logs & support", connections = "Settings"
+    case galaxy = "Galaxy", navigation = "Navigation", home = "Home", live = "Live View", diagnostics = "Diagnostics", logs = "Logs & support", connections = "Settings"
     var id: String { rawValue }
     var isDeveloperPage: Bool { self == .live || self == .diagnostics }
+    static func main(navigation: Bool, home: Bool) -> [CompanionTab] {
+        [.galaxy] + (navigation ? [.navigation] : []) + (home ? [.home] : []) + [.connections]
+    }
     var icon: String {
         switch self {
         case .galaxy: "sparkles"
         case .navigation: "location.fill"
+        case .home: "house.fill"
         case .live: "play.rectangle"
         case .diagnostics: "chart.xyaxis.line"
         case .logs: "ladybug"
@@ -84,6 +91,7 @@ final class AppModel: ObservableObject {
     @Published var selectingDiscoveredComma = false
     private var lastRoute = "Reconnecting…"
     @Published var showDiagnostics = false
+    @Published var showHomeLink = false
     @Published var showAudioPairing = false
     enum PhoneSetupRequest { case music, notifications }
     /// Music and notification setup only open when Set up is tapped. Tapped before the app's Bluetooth link is
@@ -517,6 +525,7 @@ final class AppModel: ObservableObject {
         let assets = GalaxyAssetStore()
         self.bluetooth = bluetooth; self.lan = lan; self.tunnel = tunnel; self.transport = transport; self.assets = assets
         SentryPush.shared.transport = transport
+        HomeLinkStore.shared.transport = transport
         DetectorOffloadService.shared.transport = transport
         lan.bind(to: UserDefaults.standard.string(forKey: "galaxy.comma.identity"))
         if let credential = TunnelKeyStore.load() { try? tunnel.configure(credential) }
@@ -1066,6 +1075,7 @@ final class AppModel: ObservableObject {
     func monitor() async {
         while !Task.isCancelled {
             connectionLog.recordState("monitor", "Connection monitor: requested=\(wantsConnection); mode=\(mode.rawValue); pairing=\(pairingInProgress); selecting device=\(selectingDiscoveredComma); Bluetooth key saved=\(!pairingKey.isEmpty); Bluetooth connected=\(bluetooth.connected); connecting=\(bluetooth.connecting); scanning=\(bluetooth.isScanning); LAN connected=\(lan.connected); LAN probe active=\(lanProbeTask != nil); tunnel configured=\(tunnel.credential != nil); tunnel verified=\(tunnel.connected); tunnel probe active=\(tunnelProbeTask != nil); selected route=\(transport.label); phone active=\(phoneActive); CarPlay active=\(carPlayActive)")
+            HomeLinkStore.shared.tick(watching: phoneActive && tab == .home)
             if wantsConnection && !pairingInProgress && !selectingDiscoveredComma {
                 if mode != .lan, !bluetooth.connected, !bluetooth.connecting, !bluetooth.isScanning,
                    Date().timeIntervalSince(lastReconnect) >= bluetooth.reconnectDelay {

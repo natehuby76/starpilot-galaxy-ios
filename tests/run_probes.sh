@@ -90,6 +90,8 @@ probe share-relay-tests GalaxyBluetooth/SharedDestination.swift GalaxyBluetooth/
 
 probe tunnel-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/HTTP.swift GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/NetworkTransport.swift GalaxyBluetooth/PrivateLANHTTP.swift tests/TunnelRegression.swift
 
+probe home-link-tests GalaxyBluetooth/HomeLink.swift tests/HomeLinkRegression.swift
+
 python3 tests/check_connection_log.py
 python3 tests/check_report_budget.py
 python3 tests/check_download_policy.py

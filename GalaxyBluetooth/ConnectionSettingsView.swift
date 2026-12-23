@@ -13,6 +13,7 @@ struct ConnectionSettingsView: View {
     @ObservedObject var location: PhoneLocation
     @ObservedObject var audio: AudioPairing
     @ObservedObject private var sentry = SentryPush.shared
+    @ObservedObject private var homeLink = HomeLinkStore.shared
     @ObservedObject private var offload = DetectorOffloadService.shared
     @ObservedObject private var detectorModels = DetectorModelStore.shared
     #if DEV_REPLAY
@@ -152,6 +153,7 @@ struct ConnectionSettingsView: View {
                 NavigationMapSettings(model: model)
             }
             .onChange(of: pairing) { _, value in if value { model.autoOpenGalaxyPending = false } }
+            .sheet(isPresented: $model.showHomeLink) { HomeLinkSheet() }
             .sheet(isPresented: $showStartupPages) { startupPicker }
             .sheet(isPresented: $showToolbarOrder) {
                 let shortcuts = GalaxyToolbar.order(toolbarOrder)
@@ -707,6 +709,12 @@ struct ConnectionSettingsView: View {
                 }
             }
             separator
+            row(CompanionTab.home.icon, title: "Home Assistant", subtitle: homeLink.code.map { "Linked to \($0.home)" } ?? "Get the house ready as you drive home") {
+                Button { model.showHomeLink = true } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                    .accessibilityLabel("Home Assistant")
+                    .accessibilityIdentifier("settings-home-assistant")
+            }.padding(.horizontal, 14)
+            separator
             preferenceSection("Phone & alerts", expanded: $phoneExpanded) {
                 toggleRow("arrow.up.forward.app", title: "Open a page on startup", subtitle: "Open your chosen page once when the app starts", isOn: $autoOpenGalaxy)
                 if autoOpenGalaxy {
@@ -1204,7 +1212,7 @@ private struct TunnelLoginView: UIViewRepresentable {
     }
 }
 
-private struct GalaxyQRScanner: UIViewControllerRepresentable {
+struct GalaxyQRScanner: UIViewControllerRepresentable {
     let scanned: (String) -> Void
     let failed: (String) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -1239,5 +1247,12 @@ private struct GalaxyQRScanner: UIViewControllerRepresentable {
             guard !finished else { return }; finished = true
             DispatchQueue.main.async { self.parent.failed(error) }
         }
+    }
+}
+
+enum GalaxyCamera {
+    @MainActor static func ready() async -> Bool {
+        guard DataScannerViewController.isSupported, await AVCaptureDevice.requestAccess(for: .video) else { return false }
+        return DataScannerViewController.isAvailable
     }
 }

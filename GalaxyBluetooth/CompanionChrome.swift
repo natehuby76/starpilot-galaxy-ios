@@ -153,6 +153,9 @@ struct GalaxyPillMenu: UIViewRepresentable {
                 if model.navigationEnabled { select(.navigation) }
             })
         }
+        if HomeLinkStore.shared.linked {
+            appActions.append(UIAction(title: String(localized: "Home", locale: locale), image: UIImage(systemName: CompanionTab.home.icon)) { _ in select(.home) })
+        }
         appActions.append(UIAction(title: String(localized: "Settings", locale: locale), image: UIImage(systemName: CompanionTab.connections.icon)) { _ in select(.connections) })
 
         var galaxyActions: [UIAction] = []
@@ -182,8 +185,11 @@ struct CompanionNavigationBar: View {
     var statusModel: AppModel? = nil
     var keepsExpanded = false
     let select: (CompanionTab) -> Void
+    @ObservedObject private var homeLink = HomeLinkStore.shared
+    private var tabs: [CompanionTab] { CompanionTab.main(navigation: statusModel?.navigationEnabled != false, home: homeLink.linked) }
     @Environment(\.reduceGalacticalMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    private func labelled(_ item: CompanionTab) -> Bool { tabs.count < 4 || tab == item || (tab == .logs && item == .connections) }
     private var idleKey: String { "\(tab.rawValue)-\(expanded)-\(navigation.navigating)-\(voiceOver)" }
     var body: some View {
         GeometryReader { geometry in
@@ -191,12 +197,16 @@ struct CompanionNavigationBar: View {
             // envelope and transforms animate; labels never squeeze and reflow.
             ZStack(alignment: .leading) {
                 HStack(spacing: 5) {
-                    ForEach(statusModel?.navigationEnabled == false ? [CompanionTab.galaxy, .connections] : [CompanionTab.galaxy, .navigation, .connections]) { item in
+                    ForEach(tabs) { item in
                         Button { select(item) } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: item.icon).font(.system(size: 15, weight: .semibold))
-                                Text(LocalizedStringKey(item.rawValue)).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
-                            }.frame(maxWidth: .infinity).frame(height: 44)
+                                if labelled(item) {
+                                    Text(LocalizedStringKey(item.rawValue)).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                                        .fixedSize(horizontal: tabs.count > 3, vertical: false)
+                                }
+                            }.padding(.horizontal, labelled(item) && tabs.count > 3 ? 12 : 0)
+                                .frame(maxWidth: labelled(item) && tabs.count > 3 ? nil : .infinity).frame(height: 44)
                                 .foregroundStyle((tab == item || (tab == .logs && item == .connections)) ? Color.white : Color.primary.opacity(0.7))
                                 .background {
                                     if tab == item || (tab == .logs && item == .connections) {
@@ -204,7 +214,7 @@ struct CompanionNavigationBar: View {
                                             .matchedGeometryEffect(id: "activeTab", in: selection)
                                     }
                                 }
-                        }.buttonStyle(CompanionPressStyle()).accessibilityIdentifier("main-tab-" + item.rawValue)
+                        }.buttonStyle(CompanionPressStyle()).accessibilityIdentifier("main-tab-" + item.rawValue).accessibilityLabel(Text(LocalizedStringKey(item.rawValue)))
                             .accessibilityAddTraits((tab == item || (tab == .logs && item == .connections)) ? .isSelected : [])
                     }
 
@@ -407,9 +417,8 @@ private struct AdaptiveCompanionLayout<Content: View>: View {
     let showsGalaxyPill: Bool
     let showAppTabs: () -> Void
     @ViewBuilder var content: () -> Content
-    private var tabs: [CompanionTab] {
-        model.navigationEnabled ? [.galaxy, .navigation, .connections] : [.galaxy, .connections]
-    }
+    @ObservedObject private var homeLink = HomeLinkStore.shared
+    private var tabs: [CompanionTab] { CompanionTab.main(navigation: model.navigationEnabled, home: homeLink.linked) }
     @AppStorage(GalaxyToolbar.orderKey) private var toolbarOrder = ""
     private var railItems: [GalaxyBarItem] {
         let visible = GalaxyToolbar.visible(toolbarOrder, items: galaxyPage.barItems)
@@ -444,6 +453,7 @@ private struct AdaptiveCompanionLayout<Content: View>: View {
                                 if model.navigationEnabled {
                                     Button("Navigation", systemImage: CompanionTab.navigation.icon) { select(.navigation) }
                                 }
+                                if homeLink.linked { Button("Home", systemImage: CompanionTab.home.icon) { select(.home) } }
                                 Button("Settings", systemImage: CompanionTab.connections.icon) { select(.connections) }
                             }
                             Section("Galaxy") {
