@@ -24,7 +24,6 @@ final class HomeLinkStore: ObservableObject {
     @Published private(set) var updatedAt: Date?
     @Published private(set) var working: HomeAction?
     @Published var problem: String?
-    @Published var notice: String?
     @Published private(set) var dismissedOffer: String?
 
     var transport: (any GalaxyRequestTransport)?
@@ -72,7 +71,6 @@ final class HomeLinkStore: ObservableObject {
             return false
         }
         guard HomeLinkKeychain.save(new) else { code = previous; problem = Failure.storage.errorDescription; return false }
-        notice = String(localized: "Linked to \(new.home).")
         if home?.notifies != true {
             Task {
                 try? await Task.sleep(for: .seconds(1))

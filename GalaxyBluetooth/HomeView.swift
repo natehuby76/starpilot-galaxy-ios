@@ -4,9 +4,10 @@ import MapKit
 private struct HomePanel: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     var prominent = false
+    var compact = false
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        content.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        content.padding(.horizontal, compact ? 14 : 16).padding(.vertical, compact ? 6 : 16).frame(maxWidth: .infinity, alignment: .leading)
             .background(scheme == .dark ? StarPilotTheme.panel : Color(red: 0.97, green: 0.95, blue: 1), in: shape)
             .overlay(shape.strokeBorder(StarPilotTheme.accent.opacity(prominent ? 0.7 : 0.22), lineWidth: prominent ? 1.5 : 1).allowsHitTesting(false))
     }
@@ -89,7 +90,6 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(verbatim: store.home?.name ?? store.code?.home ?? "").font(StarPilotTheme.title(24)).padding(.top, 8)
                 if let home = store.home {
                     if store.stale {
                         Label {
@@ -116,18 +116,14 @@ struct HomeView: View {
                     }.frame(maxWidth: .infinity).padding(.top, 60)
                 }
             }
-            .frame(maxWidth: 640).padding(.horizontal, 16).padding(.bottom, 32).frame(maxWidth: .infinity)
+            .frame(maxWidth: 640).padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32).frame(maxWidth: .infinity)
         }
         .refreshable { await store.refresh() }
-        .confirmationDialog("Open \(openingDoor?.name ?? "")?", isPresented: Binding(get: { openingDoor != nil }, set: { if !$0 { openingDoor = nil } }),
-                            titleVisibility: .visible, presenting: openingDoor) { door in
-            Button("Open garage") { Task { await store.perform(.garageOpen, door: door.id) } }
-            Button("Cancel", role: .cancel) {}
-        }
+        .modifier(OpenDoorPrompt(door: $openingDoor))
         .accessibilityIdentifier("home-page")
     }
 
-    private func headline(_ car: HomeSnapshot.Car) -> LocalizedStringKey {
+    static func headline(_ car: HomeSnapshot.Car) -> LocalizedStringKey {
         if car.approaching == true, let eta = car.etaSeconds { return "Home in \(max(1, Int((eta / 60).rounded()))) min" }
         if car.state == "driving" { return "Driving" }
         switch car.atHome {
@@ -137,7 +133,7 @@ struct HomeView: View {
         }
     }
 
-    private static func alert(_ name: String) -> LocalizedStringKey? {
+    static func alert(_ name: String) -> LocalizedStringKey? {
         switch name {
         case "hot": "The comma is overheating"
         case "battery": "The car battery is low"
@@ -149,7 +145,7 @@ struct HomeView: View {
     private func carCard(_ home: HomeSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text(headline(home.car)).font(.title3.weight(.semibold))
+                Text(Self.headline(home.car)).font(.title3.weight(.semibold))
                 Spacer()
                 if let seen = home.car.locatedAt {
                     Text(Date(timeIntervalSince1970: seen), format: .relative(presentation: .named)).font(.footnote).foregroundStyle(.secondary)
@@ -184,7 +180,7 @@ struct HomeView: View {
                         .foregroundStyle(door.closed ? StarPilotTheme.readable : .orange).frame(width: 30)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: door.name).font(.body.weight(.medium))
-                        Text(doorState(door)).font(.subheadline).foregroundStyle(.secondary)
+                        Text(Self.doorState(door)).font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if door.known && !door.moving {
@@ -197,7 +193,7 @@ struct HomeView: View {
         }.modifier(HomePanel())
     }
 
-    private func doorState(_ door: HomeSnapshot.Door) -> LocalizedStringKey {
+    static func doorState(_ door: HomeSnapshot.Door) -> LocalizedStringKey {
         switch door.state {
         case "open": "Open"
         case "closed": "Closed"
@@ -262,6 +258,74 @@ struct HomeView: View {
     }
 }
 
+private struct OpenDoorPrompt: ViewModifier {
+    @Binding var door: HomeSnapshot.Door?
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Open \(door?.name ?? "")?", isPresented: Binding(get: { door != nil }, set: { if !$0 { door = nil } }),
+                                   titleVisibility: .visible, presenting: door) { door in
+            Button("Open garage") { Task { await HomeLinkStore.shared.perform(.garageOpen, door: door.id) } }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+/// The house at a glance, on Galaxy's home screen and in Settings.
+struct HouseCard: View {
+    @ObservedObject private var store = HomeLinkStore.shared
+    @State private var openingDoor: HomeSnapshot.Door?
+    let open: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    Image(systemName: "house.fill").foregroundStyle(StarPilotTheme.readable).frame(width: 26)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(store.home.map { HomeView.headline($0.car) } ?? "Home Assistant").font(.subheadline.weight(.semibold))
+                        detail.font(.footnote).foregroundStyle(.secondary)
+                    }.lineLimit(1)
+                    Spacer(minLength: 0)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("house-card")
+            if let door = store.home?.doors.first, door.known, !door.moving, !store.stale {
+                Button(door.closed ? "Open garage" : "Close garage") {
+                    if door.closed { openingDoor = door } else { Task { await store.perform(.garageClose, door: door.id) } }
+                }.font(.subheadline).fixedSize().buttonStyle(.bordered).tint(StarPilotTheme.readable).disabled(store.working != nil)
+            } else {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+        }
+        .modifier(HomePanel(compact: true))
+        .modifier(OpenDoorPrompt(door: $openingDoor))
+    }
+
+    private var detail: Text {
+        guard let home = store.home, let updated = store.updatedAt else { return Text("Waiting for your home") }
+        if store.stale { return Text(updated, format: .relative(presentation: .named)) }
+        if let alert = home.health?.alerts.lazy.compactMap(HomeView.alert).first { return Text(alert) }
+        if let door = home.doors.first { return Text(verbatim: door.name + ": ") + Text(HomeView.doorState(door)) }
+        return Text(verbatim: home.name ?? store.code?.home ?? "")
+    }
+}
+
+struct HouseSheet: View {
+    @ObservedObject private var store = HomeLinkStore.shared
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            HomeView()
+                .background {
+                    LinearGradient(colors: [Color(uiColor: StarPilotTheme.toolbarColor(dark: scheme == .dark)), Color(uiColor: .systemBackground)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+                }
+                .navigationTitle(Text(verbatim: store.home?.name ?? store.code?.home ?? "")).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .tint(StarPilotTheme.readable)
+        .onChange(of: store.linked) { _, linked in if !linked { dismiss() } }
+    }
+}
+
 /// Linking and unlinking, opened from Settings.
 struct HomeLinkSheet: View {
     @ObservedObject private var store = HomeLinkStore.shared
@@ -321,15 +385,6 @@ struct HomeLinkSheet: View {
                 return
             }
             scanning = true
-        }
-    }
-}
-
-struct HomeNotice: ViewModifier {
-    @ObservedObject private var store = HomeLinkStore.shared
-    func body(content: Content) -> some View {
-        content.alert(store.notice ?? "", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
-            Button("OK") { store.notice = nil }
         }
     }
 }

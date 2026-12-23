@@ -262,6 +262,7 @@ struct ConnectionSettingsView: View {
                 pageHeader(orbitScale: dynamicTypeSize.isAccessibilitySize ? nil : 0.42)
                 pageHeader(orbitScale: nil)
             }
+            if homeLink.linked { HouseCard { model.showHouse = true } }
             let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 22)) : AnyLayout(VStackLayout(spacing: 20))
             // Bound SwiftUI type depth on the launch screen. The device runtime can
             // exhaust the main thread stack when resolving all panels as one type.
@@ -709,7 +710,7 @@ struct ConnectionSettingsView: View {
                 }
             }
             separator
-            row(CompanionTab.home.icon, title: "Home Assistant", subtitle: homeLink.code.map { "Linked to \($0.home)" } ?? "Get the house ready as you drive home") {
+            row("house.fill", title: "Home Assistant", subtitle: homeLink.code.map { "Linked to \($0.home)" } ?? "Get the house ready as you drive home") {
                 Button { model.showHomeLink = true } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
                     .accessibilityLabel("Home Assistant")
                     .accessibilityIdentifier("settings-home-assistant")

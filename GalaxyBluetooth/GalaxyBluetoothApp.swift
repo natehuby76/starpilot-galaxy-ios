@@ -12,23 +12,19 @@ struct GalaxyBluetoothApp: App {
     @StateObject private var model = AppModel.shared
     @AppStorage("galaxy.app.language") private var language = "en"
     var body: some Scene { WindowGroup { GalaxyRootView(model: model).environment(\.locale, Locale(identifier: language)).onOpenURL { url in
-        if HomeLinkStore.handles(url) { Task { model.tab = await HomeLinkStore.shared.link(url.absoluteString) ? .home : .connections; model.showHomeLink = !HomeLinkStore.shared.linked } }
+        if HomeLinkStore.handles(url) { Task { if await HomeLinkStore.shared.link(url.absoluteString) { model.showHouse = true } else { model.tab = .connections; model.showHomeLink = true } } }
         else { ShareInbox.shared.receive(url, model: model) }
-    }.modifier(ShareNotice()).modifier(HomeNotice()).task { DetectorOffloadService.shared.applyPreference() } } }
+    }.modifier(ShareNotice()).task { DetectorOffloadService.shared.applyPreference() } } }
 }
 
 enum CompanionTab: String, CaseIterable, Identifiable {
-    case galaxy = "Galaxy", navigation = "Navigation", home = "Home", live = "Live View", diagnostics = "Diagnostics", logs = "Logs & support", connections = "Settings"
+    case galaxy = "Galaxy", navigation = "Navigation", live = "Live View", diagnostics = "Diagnostics", logs = "Logs & support", connections = "Settings"
     var id: String { rawValue }
     var isDeveloperPage: Bool { self == .live || self == .diagnostics }
-    static func main(navigation: Bool, home: Bool) -> [CompanionTab] {
-        [.galaxy] + (navigation ? [.navigation] : []) + (home ? [.home] : []) + [.connections]
-    }
     var icon: String {
         switch self {
         case .galaxy: "sparkles"
         case .navigation: "location.fill"
-        case .home: "house.fill"
         case .live: "play.rectangle"
         case .diagnostics: "chart.xyaxis.line"
         case .logs: "ladybug"
@@ -92,6 +88,7 @@ final class AppModel: ObservableObject {
     private var lastRoute = "Reconnecting…"
     @Published var showDiagnostics = false
     @Published var showHomeLink = false
+    @Published var showHouse = false
     @Published var showAudioPairing = false
     enum PhoneSetupRequest { case music, notifications }
     /// Music and notification setup only open when Set up is tapped. Tapped before the app's Bluetooth link is
@@ -1075,7 +1072,7 @@ final class AppModel: ObservableObject {
     func monitor() async {
         while !Task.isCancelled {
             connectionLog.recordState("monitor", "Connection monitor: requested=\(wantsConnection); mode=\(mode.rawValue); pairing=\(pairingInProgress); selecting device=\(selectingDiscoveredComma); Bluetooth key saved=\(!pairingKey.isEmpty); Bluetooth connected=\(bluetooth.connected); connecting=\(bluetooth.connecting); scanning=\(bluetooth.isScanning); LAN connected=\(lan.connected); LAN probe active=\(lanProbeTask != nil); tunnel configured=\(tunnel.credential != nil); tunnel verified=\(tunnel.connected); tunnel probe active=\(tunnelProbeTask != nil); selected route=\(transport.label); phone active=\(phoneActive); CarPlay active=\(carPlayActive)")
-            HomeLinkStore.shared.tick(watching: phoneActive && tab == .home)
+            HomeLinkStore.shared.tick(watching: phoneActive && showHouse)
             if wantsConnection && !pairingInProgress && !selectingDiscoveredComma {
                 if mode != .lan, !bluetooth.connected, !bluetooth.connecting, !bluetooth.isScanning,
                    Date().timeIntervalSince(lastReconnect) >= bluetooth.reconnectDelay {

@@ -31,7 +31,7 @@ struct GalaxyRootView: View {
     @AppStorage(GalaxyToolbar.orderKey) private var galaxyToolbarOrder = ""
     private var motionDisabled: Bool { reduceMotion || !galacticalAnimations || scenePhase != .active }
     @AppStorage("galaxy.galacticalAnimations") private var galacticalAnimations = true
-    private var page: CompanionTab { (model.tab == .galaxy && !model.opened) || (model.tab == .home && !homeLink.linked) ? .connections : model.tab }
+    private var page: CompanionTab { model.tab == .galaxy && !model.opened ? .connections : model.tab }
     @Environment(\.colorScheme) private var systemColorScheme
     private var chromeBackground: LinearGradient {
         let dark = systemColorScheme == .dark
@@ -58,8 +58,8 @@ struct GalaxyRootView: View {
             .background {
                 AppPageEdgeSwipes(enabled: !editorFocused && scenePhase == .active) { fromLeft in
                     let forward = layoutDirection == .rightToLeft ? fromLeft : !fromLeft
-                    let pages: [CompanionTab] = [.galaxy, .navigation, .home, .connections].filter {
-                        ($0 != .galaxy || model.opened) && ($0 != .navigation || model.navigationEnabled) && ($0 != .home || homeLink.linked)
+                    let pages: [CompanionTab] = [.galaxy, .navigation, .connections].filter {
+                        ($0 != .galaxy || model.opened) && ($0 != .navigation || model.navigationEnabled)
                     }
                     guard let index = pages.firstIndex(of: page) else { return }
                     let next = index + (forward ? 1 : -1)
@@ -81,8 +81,14 @@ struct GalaxyRootView: View {
         if #available(iOS 27.1, *) { return DuoLayout.isEnabled }
         return false
     }
+    private var onGalaxyHome: Bool {
+        page == .galaxy && !editorFocused && !galaxyPage.stalled && galaxyPage.barItems.contains { $0.id == "home" && $0.selected }
+    }
     private var rootContent: some View {
         VStack(spacing: 0) {
+            if onGalaxyHome && homeLink.linked {
+                HouseCard { model.showHouse = true }.frame(maxWidth: 640).padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 8)
+            }
             ZStack {
                 if model.opened, let url = server.url {
                     GalaxyWebView(url: url, requestKey: server.localSecret, diagnostics: model.galaxyPage,
@@ -111,18 +117,16 @@ struct GalaxyRootView: View {
                 }
                 if model.navigationEnabled && page == .navigation {
                     NavigationHome(connection: model.navigationServices.connection, navigation: model.navigationServices.navigation, saved: model.navigationServices.saved, selectAppTab: select, submitReport: presentReport, close: { select(pageBeforeNavigation) }) { select(.connections) }
-                } else if page == .home {
-                    HomeView()
                 } else if page == .logs {
                     DeveloperLogsView(model: model, log: model.connectionLog, back: { select(.connections) }, submitReport: presentReport)
                 } else if model.developerMode && (page == .live || page == .diagnostics) {
                     CompanionView(diagnostics: model.diagnostics)
-                } else if page == .connections || (!model.opened && page != .home) {
+                } else if page == .connections || !model.opened {
                     ConnectionSettingsView(model: model, returningFromGalaxy: hasVisitedGalaxy, select: select, submitReport: presentReport)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .bottom) {
-                    HomeOfferBanner(hidden: page == .home || editorFocused).animation(motionDisabled ? nil : .snappy, value: homeLink.offer?.id)
+                    HomeOfferBanner(hidden: editorFocused).animation(motionDisabled ? nil : .snappy, value: homeLink.offer?.id)
                 }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -179,6 +183,7 @@ struct GalaxyRootView: View {
         }) { capture in
             DiscordReportSheet(logs: capture.logs, captureLogs: captureReportLogs) { reportWasSent = true }
         }
+        .sheet(isPresented: $model.showHouse) { HouseSheet() }
         .sheet(isPresented: $model.showAudioPairing, onDismiss: { model.audioPairing.dismiss() }) {
             AudioPairingSheet(pairing: model.audioPairing, notifications: model.notificationSharing,
                               bluetoothConnected: model.bluetooth.connected, notificationsSupported: model.bluetooth.notificationBondSupported) { model.showAudioPairing = false }
@@ -223,8 +228,8 @@ struct GalaxyRootView: View {
             if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--preview-home"),
                let text = ProcessInfo.processInfo.environment["HOME_UI_FIXTURE"], let snapshot = try? JSONDecoder().decode(HomeSnapshot.self, from: Data(text.utf8)) {
                 homeLink.preview(snapshot)
-                model.tab = ProcessInfo.processInfo.arguments.dropFirst(index + 1).first == "settings" ? .connections : .home
-                return
+                let page = ProcessInfo.processInfo.arguments.dropFirst(index + 1).first
+                if page != "galaxy" { model.tab = .connections; model.showHouse = page != "settings"; return }
             }
             if ProcessInfo.processInfo.arguments.contains("--preview-galaxy") {
                 if let fixture = ProcessInfo.processInfo.environment["GALAXY_UI_FIXTURE"] {

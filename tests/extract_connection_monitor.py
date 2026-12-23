@@ -21,7 +21,6 @@ import Foundation
     func synchronize() async {}
 }
 
-enum CompanionTab { case home, connections }
 @MainActor final class HomeLinkStore {
     static let shared = HomeLinkStore()
     func tick(watching: Bool) {}
@@ -64,7 +63,7 @@ enum ConnectionMode: String { case automatic, bluetooth, lan }
 @MainActor final class Assets { var readyRoot: URL?; var status = "" }
 @MainActor final class Log { func recordState(_ key: String, _ event: String) {} }
 @MainActor final class MonitorProbe {
-    var tab = CompanionTab.connections
+    var showHouse = false
     let connectionLog = Log()
     let tunnel = Tunnel()
     let bluetooth = Bluetooth(), lan = LAN(), transport = Transport(), discovery = Discovery()

@@ -20026,34 +20026,6 @@
         }
       }
     },
-    "Linked to %@." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vinculado a %@."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Associé à %@."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@에 연결되었습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已关联 %@。"
-          }
-        }
-      }
-    },
     "Unlink" : {
       "localizations" : {
         "es" : {
@@ -20302,6 +20274,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请在 iPhone 设置中允许使用相机，或在此 iPhone 上打开二维码下方的链接。"
+          }
+        }
+      }
+    },
+    "Waiting for your home" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando a tu casa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente de votre maison"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "집의 응답을 기다리는 중"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待你的家"
           }
         }
       }
