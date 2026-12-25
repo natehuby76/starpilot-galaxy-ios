@@ -177,6 +177,7 @@ final class PrivateLANHTTP {
 struct LANHTTPParser {
     let limit: Int
     let headOnly: Bool
+    let repeatedHeaders: Bool
     private var buffer = Data()
     private var body = Data()
     private var status: Int?
@@ -189,7 +190,9 @@ struct LANHTTPParser {
     var diagnosticSummary: String {
         "HTTP=\(status ?? 0); expected=\(length ?? -1); buffered=\(buffer.count); decoded=\(body.count); chunked=\(chunked)"
     }
-    init(limit: Int, headOnly: Bool) { self.limit = limit; self.headOnly = headOnly }
+    init(limit: Int, headOnly: Bool, repeatedHeaders: Bool = false) {
+        self.limit = limit; self.headOnly = headOnly; self.repeatedHeaders = repeatedHeaders
+    }
     mutating func consume(_ data: Data, ended: Bool) throws -> LocalResponse? {
         buffer.append(data)
         guard buffer.count + body.count <= limit + 16_388 else { throw URLError(.dataLengthExceedsMaximum) }
@@ -205,7 +208,9 @@ struct LANHTTPParser {
             for line in lines.dropFirst() {
                 guard let colon = line.firstIndex(of: ":"), colon != line.startIndex else { throw URLError(.cannotParseResponse) }
                 let name = line[..<colon].lowercased()
-                guard headers[name] == nil else { throw URLError(.cannotParseResponse) }
+                guard headers[name] == nil || (repeatedHeaders && !["content-length", "transfer-encoding", "content-encoding"].contains(name)) else {
+                    throw URLError(.cannotParseResponse)
+                }
                 headers[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
             }
             if let coding = headers["content-encoding"], coding.lowercased() != "identity" { throw URLError(.cannotDecodeContentData) }

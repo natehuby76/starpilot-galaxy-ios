@@ -76,7 +76,9 @@ fi
 # Integrated navigation uses the existing destination API and never replays writes.
 sed -n '/^struct PhoneRoute {/,/^import CoreLocation/{ /^import CoreLocation/!p; }' GalaxyBluetooth/Navigation/NavigationModel.swift > "$test_dir/phone-route-body"
 { echo 'import MapKit'; cat "$test_dir/phone-route-body"; } > "$test_dir/PhoneRoute.swift"
-probe junction-tests "$test_dir/PhoneRoute.swift" tests/MappedJunctionRegression.swift
+probe junction-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/HTTP.swift GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/NetworkTransport.swift GalaxyBluetooth/PrivateLANHTTP.swift GalaxyBluetooth/InternetHTTP.swift "$test_dir/PhoneRoute.swift" tests/MappedJunctionRegression.swift
+
+probe internet-http-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/HTTP.swift GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/NetworkTransport.swift GalaxyBluetooth/PrivateLANHTTP.swift GalaxyBluetooth/InternetHTTP.swift tests/InternetHTTPRegression.swift
 
 probe native-navigation-tests GalaxyBluetooth/Wire.swift GalaxyBluetooth/GalaxyRequestTransport.swift GalaxyBluetooth/Navigation/NavigationContract.swift GalaxyBluetooth/Navigation/CommaRoute.swift GalaxyBluetooth/Navigation/NativeNavigationAPI.swift tests/NativeNavigationRegression.swift
 

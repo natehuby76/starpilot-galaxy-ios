@@ -75,6 +75,9 @@ struct CommaRouteSnapshot: Decodable {
             (routeUnavailable || (status == "active" && offRouteSamples >= 3))
     }
     var phoneTripRevision: String? = nil
+    var revision: String? = nil
+    var phoneTripsSupported = false
+    var needsPhoneRoute: Bool { ready && phoneTripsSupported && routeUnavailable && phoneTripRevision == nil && revision != nil }
     var bluetoothDispatchDate: Date? = nil
     var routePoints: [RoutePoint]? = nil
     var positionValidForSeconds: Double? = nil

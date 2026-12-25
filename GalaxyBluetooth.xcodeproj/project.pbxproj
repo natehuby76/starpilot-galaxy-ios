@@ -98,6 +98,7 @@ D15C00000000000000000901 = {isa = PBXBuildFile; fileRef = D15C000000000000000009
 		FACE00000000000000000001 /* PairingCode.swift in Sources */ = {isa = PBXBuildFile; fileRef = FACE00000000000000000002 /* PairingCode.swift */; };
 		C1A100000000000000000001 /* ClaimPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A100000000000000000002 /* ClaimPairing.swift */; };
 		D15C00000000000000000001 /* LANDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C00000000000000000002 /* LANDiscovery.swift */; };
+		D15C000000000000000000A1 /* InternetHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C000000000000000000A2 /* InternetHTTP.swift */; };
 		D15C00000000000000000011 /* AudioPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C00000000000000000012 /* AudioPairing.swift */; };
 		D15C00000000000000000013 /* AudioPairingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C00000000000000000014 /* AudioPairingSheet.swift */; };
 		D15C00000000000000000017 /* NotificationSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15C00000000000000000018 /* NotificationSharing.swift */; };
@@ -168,6 +169,7 @@ D15C00000000000000000902 = {isa = PBXFileReference; lastKnownFileType = sourceco
 		FACE00000000000000000002 /* PairingCode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingCode.swift; sourceTree = "<group>"; };
 		C1A100000000000000000002 /* ClaimPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaimPairing.swift; sourceTree = "<group>"; };
 		D15C00000000000000000002 /* LANDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LANDiscovery.swift; sourceTree = "<group>"; };
+		D15C000000000000000000A2 /* InternetHTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InternetHTTP.swift; sourceTree = "<group>"; };
 		D15C00000000000000000012 /* AudioPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPairing.swift; sourceTree = "<group>"; };
 		D15C00000000000000000014 /* AudioPairingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPairingSheet.swift; sourceTree = "<group>"; };
 		D15C00000000000000000018 /* NotificationSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationSharing.swift; sourceTree = "<group>"; };
@@ -236,6 +238,7 @@ AB3400000000000000000005 = {isa = PBXBuildFile; productRef = AB34000000000000000
 			children = (
 				D92135C445C249E6A5DC0012 /* PrivacyInfo.xcprivacy */,
 				D15C00000000000000000002 /* LANDiscovery.swift */,
+				D15C000000000000000000A2 /* InternetHTTP.swift */,
 				D15C00000000000000000014 /* AudioPairingSheet.swift */,
 				D15C00000000000000000012 /* AudioPairing.swift */,
 				D15C0000000000000000001A /* NotificationSharingSheet.swift */,
@@ -397,6 +400,7 @@ D15C00000000000000000902 /* DiscordReports.swift */,
 			buildActionMask = 2147483647;
 			files = (
 				D15C00000000000000000001 /* LANDiscovery.swift in Sources */,
+				D15C000000000000000000A1 /* InternetHTTP.swift in Sources */,
 				D15C00000000000000000013 /* AudioPairingSheet.swift in Sources */,
 				D15C00000000000000000011 /* AudioPairing.swift in Sources */,
 				D15C00000000000000000019 /* NotificationSharingSheet.swift in Sources */,
