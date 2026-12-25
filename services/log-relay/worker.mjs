@@ -10,6 +10,7 @@ import {caseAction,caseButtons,enableCaseControls} from './case-actions.mjs';
 import {driveObject, drivePage, driveDownload, driveInteraction} from './drive-logs.mjs';
 import {filterReportThreads,galaxyReportTags,getReportThread,supportTags} from './thread-tags.mjs';
 import {dashboardAuth} from './dashboard-auth.mjs';
+import {threadExport} from './thread-export.mjs';
 import {dashboardPage, dashboardAPI} from './dashboard.mjs';
 const BASE = 'https://starpilot-log-relay.nathan-g-hubbard.workers.dev';
 const CALLBACK = BASE + '/auth/discord/callback';
@@ -76,6 +77,7 @@ export default {
       if(file && request.method==='GET')return driveDownload(env,file[1],file[2]);
       const drive = /^\/drive\/([a-f0-9]{64})$/.exec(url.pathname);
       if (drive) return await drivePage(request,env,drive[1]);
+      if (request.method === 'GET' && url.pathname === '/v1/thread') return await threadExport(request, env);
       if (request.method === 'GET' && url.pathname === '/') return json({service: 'StarPilot log relay', version: 19});
       if (request.method === 'GET' && /^\/dashboard(?:\/(?:ios|android))?$/.test(url.pathname)) return dashboardPage();
       const authRoute=/^\/v1\/(ios|android)\/dashboard\/auth\/(state|setup|login|logout)$/.exec(url.pathname);

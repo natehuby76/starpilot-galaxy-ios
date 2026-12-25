@@ -471,3 +471,7 @@ On the iOS dashboard, **Review with Codex** queues the selected report for the W
 Register the helper with `python codex-review.py --install WORKSPACE DEFAULT_CHAT_UUID`, then run the installed copy with `--queue-key-file` pointing to the existing iOS owner key file. Pass a private local folder with `--inbox`, schedule the helper at sign-in, and give a Codex heartbeat access to that folder. The heartbeat reads the JSON manifest, hands the report to the selected chat and writes a matching `.done` file only after delivery. To switch destinations, expand **Codex destination**, paste a chat link or UUID, and save it. The Android dashboard continues to open the local Windows helper directly.
 
 The relay verifies the report and creates a single-use handoff valid for five minutes. The helper downloads the selected evidence under the current user's local app data and asks Codex to review it in the selected local session with read-only filesystem access. A missing chat or unavailable file stops the handoff. A historical Discord upload must still be available; a private comma connect URL keeps its original access restrictions.
+
+## Thread export
+
+`GET /v1/thread?url=<thread link>` with `Authorization: Bearer <THREAD_EXPORT_KEY>` returns up to 1000 messages from a thread in the same server as `COMPANION_REVIEW_THREAD_ID`. It only reads. Without the `THREAD_EXPORT_KEY` secret the route returns 404. Exports contain reporter details, so do not commit or share them.
