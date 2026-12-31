@@ -409,6 +409,9 @@ final class LoopbackServer: ObservableObject {
     static func nativeReadDeadlines(_ source: String, asset: String) -> String {
         let timeout: String
         switch asset {
+        case "js/zerog.js":
+            return source.replacingOccurrences(of: "const timeout = !action ? 15000 : BUILD_ACTIONS.has(action) ? 1200000 : 45000", with:
+                "const timeout = !action ? (globalThis.__galaxyBluetooth ? 60000 : 20000) : BUILD_ACTIONS.has(action) ? 1260000 : globalThis.__galaxyBluetooth ? 120000 : 60000")
         case "js/snapshot-feed.js" where source.contains("export class SnapshotFeed"):
             timeout = "globalThis.__galaxyBluetooth && this.constructor.subject !== 'device state' ? 20000 : 4000"
         case "js/settings.js" where source.contains("async run(operation,"):
@@ -472,7 +475,7 @@ final class LoopbackServer: ObservableObject {
             guard live.status == 200 else { return .error(live.status, "Comma could not serve this Galaxy asset.") }
             data = live.bodyData
         }
-        if ["js/snapshot-feed.js", "js/settings.js"].contains(assetPath), let source = String(data: data, encoding: .utf8) {
+        if ["js/snapshot-feed.js", "js/settings.js", "js/zerog.js"].contains(assetPath), let source = String(data: data, encoding: .utf8) {
             let adapted = Self.nativeReadDeadlines(source, asset: assetPath)
             if adapted == source { record("Galaxy patch failed: read deadlines in \(assetPath)") }
             data = Data(adapted.utf8)

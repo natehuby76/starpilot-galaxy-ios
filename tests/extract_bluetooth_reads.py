@@ -39,6 +39,7 @@ tests = r'''
         precondition(Probe.nextRequestIndex(methods: ["GET", "GET"], paths: ["/api/system/monitor", "/api/device/state"], priorityStreak: 3) == 0)
         precondition(Probe.nextRequestIndex(methods: ["GET", "PUT", "GET"], paths: ["/api/system/monitor", "/api/settings/confirm", "/api/device/state"], priorityStreak: 0) == 0)
         precondition(Probe.backgroundRead("/api/device/state?refresh=1"))
+        precondition(Probe.backgroundRead("/api/zerog/panels"))
         precondition(Probe.nextRequestIndex(methods: ["GET", "GET", "GET"], paths: ["/api/models/status", "/api/drives/stats?timezone=UTC", "/api/settings/pages/hub"], priorityStreak: 0) == 2)
         precondition(Probe.backgroundRead("/api/software/status?history=0"))
         precondition(Probe.useNotifications(method: "GET", path: "/api/settings/pages/hub", supported: true, fastReads: true))

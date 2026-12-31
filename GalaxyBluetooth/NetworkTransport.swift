@@ -15,8 +15,62 @@ private func galaxyMediaHeaders(_ response: HTTPURLResponse) -> [String: String]
 private func galaxyRequestTimeout(method: String, path: String) -> TimeInterval {
     // The parked snapshot worker allows up to 24 seconds for the cabin camera.
     if method == "POST", path == "/api/sentry/notifications/photo-test" { return 35 }
+    if let timeout = ZeroG.timeout(method: method, path: path) { return timeout }
     // Preparing the first recording range on comma can take up to 30 seconds.
     return method == "GET" && path.hasPrefix("/api/recordings/media/") ? 45 : 8
+}
+
+/// Comma finishes a ZeroG change even when the phone stops waiting, so the app checks the result instead of guessing.
+enum ZeroG {
+    static let path = "/api/zerog"
+    private static let builds: Set<String> = ["apply", "isolate", "install", "enable", "disable", "uninstall", "rebuild", "restore", "reset", "disableBlocked", "setting"]
+    private static let answers: Set<String> = ["inspect", "plan", "serviceAction"]
+
+    static func isChange(method: String, path: String) -> Bool { method == "POST" && path == Self.path }
+
+    static func timeout(method: String, path: String) -> TimeInterval? {
+        if isChange(method: method, path: path) { return 1210 }
+        return method == "GET" && path == Self.path ? 20 : nil
+    }
+
+    private static func json(_ data: Data) -> [String: Any] {
+        ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:]
+    }
+
+    static func isBuild(_ body: Data) -> Bool { (json(body)["action"] as? String).map(builds.contains) ?? false }
+
+    private static func reply(_ status: Int, _ value: [String: Any]) -> BridgeResponse {
+        BridgeResponse(id: UUID().uuidString, session: "zerog", counter: 0, status: status, headers: ["content-type": "application/json"],
+                       body: ((try? JSONSerialization.data(withJSONObject: value)) ?? Data()).base64EncodedString())
+    }
+
+    @MainActor static func result(of body: Data, now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                                  pause: (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) },
+                                  read: () async throws -> BridgeResponse) async throws -> BridgeResponse {
+        let sent = json(body)
+        let action = sent["action"] as? String ?? ""
+        guard !answers.contains(action), let revision = sent["revision"] as? String else {
+            return reply(504, ["error": "This took too long. Connect over Local Wi-Fi and try again."])
+        }
+        let deadline = now() + (builds.contains(action) ? 1200 : 60)
+        while now() < deadline {
+            try await pause(3_000_000_000)
+            let response: BridgeResponse
+            do { response = try await read() } catch {
+                try Task.checkCancellation()
+                continue
+            }
+            var state = json(response.bodyData)
+            if response.status == 401 { return response }
+            guard response.status == 200, let current = state["revision"] as? String else { continue }
+            guard current != revision || action == "refreshStore" && state["storeDue"] as? Bool == false else {
+                return reply(409, ["error": "The connection dropped and ZeroG shows no change. Reload before trying again."])
+            }
+            state["message"] = "ZeroG finished."
+            return reply(200, state)
+        }
+        return reply(504, ["error": "ZeroG may still be working. Stay parked and reload in a few minutes."])
+    }
 }
 
 /// Each request has an isolated, bounded buffer.
@@ -471,7 +525,24 @@ final class PreferredTransport: ObservableObject, GalaxyRequestTransport {
     private var diagnosticAvailability: String {
         "available: lan=\(lan.connected), tunnel=\(tunnel?.connected ?? false), bluetooth=\(bluetooth.connected)"
     }
+    var onBuild: ((Bool) -> Void)?
     func request(path: String, method: String, headers: [String: String], body: Data) async throws -> BridgeResponse {
+        guard ZeroG.isChange(method: method, path: path), connected else {
+            return try await send(path: path, method: method, headers: headers, body: body)
+        }
+        let building = ZeroG.isBuild(body)
+        if building { onBuild?(true) }
+        defer { if building { onBuild?(false) } }
+        do {
+            let response = try await send(path: path, method: method, headers: headers, body: body)
+            guard [502, 504].contains(response.status) else { return response }
+        } catch { try Task.checkCancellation() }
+        recordDiagnostic("ZeroG change lost its answer; checking comma for the result")
+        return try await ZeroG.result(of: body) {
+            try await self.send(path: ZeroG.path, method: "GET", headers: ["accept": "application/json"], body: Data())
+        }
+    }
+    private func send(path: String, method: String, headers: [String: String], body: Data) async throws -> BridgeResponse {
         var lastError: Error = URLError(.notConnectedToInternet)
         diagnosticRequest += 1
         let requestID = diagnosticRequest

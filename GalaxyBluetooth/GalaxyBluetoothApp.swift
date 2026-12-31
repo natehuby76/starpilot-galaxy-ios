@@ -537,6 +537,7 @@ final class AppModel: ObservableObject {
         let transport = PreferredTransport(lan: lan, bluetooth: bluetooth, tunnel: tunnel, invalidateTunnel: { tunnel.invalidate($0) }, invalidateLAN: { lan.invalidate(reason: $0) })
         let assets = GalaxyAssetStore()
         self.bluetooth = bluetooth; self.lan = lan; self.tunnel = tunnel; self.transport = transport; self.assets = assets
+        transport.onBuild = { UIApplication.shared.isIdleTimerDisabled = $0 }
         SentryPush.shared.transport = transport
         HomeLinkStore.shared.transport = transport
         CarStore.shared.transport = transport

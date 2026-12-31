@@ -34,7 +34,13 @@ final class PrivateLANHTTP {
         // A private comma address must never follow the phone's cellular default
         // route when its Wi-Fi network has no internet. Keep Ethernet/VPN routes
         // eligible rather than requiring Wi-Fi specifically.
-        let parameters = NWParameters.tcp
+        let tcp = NWProtocolTCP.Options()
+        // A long ZeroG build sends nothing until it ends, so notice when comma goes away.
+        tcp.enableKeepalive = request.timeoutInterval > 60
+        tcp.keepaliveIdle = 15
+        tcp.keepaliveInterval = 5
+        tcp.keepaliveCount = 6
+        let parameters = NWParameters(tls: nil, tcp: tcp)
         parameters.prohibitedInterfaceTypes = [.cellular]
         if let source = Self.directLANSource(for: host) {
             parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(source), port: .any)
