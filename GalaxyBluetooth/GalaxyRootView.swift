@@ -47,7 +47,7 @@ struct GalaxyRootView: View {
     private var showsBottomBar: Bool { sideStrip == nil && showsBar }
     private var barAlignment: Alignment {
         guard let sideStrip else { return .bottom }
-        return sideStrip.edge == .trailing ? .bottomTrailing : .bottomLeading
+        return sideStrip.edge == .trailing ? .trailing : .leading
     }
     @State private var openingBarItem = AppBarItem.more
     private var currentBarItem: AppBarItem {
