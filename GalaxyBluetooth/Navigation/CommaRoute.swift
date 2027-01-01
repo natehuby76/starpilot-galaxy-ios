@@ -67,6 +67,18 @@ struct CommaRouteSnapshot: Decodable {
     let polyline6: String?
     let instruction: CommaInstruction?
     let error: String?
+    var arrived = false
+    var phoneTripOnroad = false
+    var routeUnavailable = false
+    func needsPhoneReroute(for revision: String, offRouteSamples: Int) -> Bool {
+        ready && phoneTripOnroad && phoneTripRevision == revision &&
+            (routeUnavailable || (status == "active" && offRouteSamples >= 3))
+    }
+    var phoneTripRevision: String? = nil
+    var revision: String? = nil
+    var phoneTripsSupported = false
+    var needsPhoneRoute: Bool { ready && phoneTripsSupported && routeUnavailable && phoneTripRevision == nil && revision != nil }
+    var bluetoothDispatchDate: Date? = nil
     var routePoints: [RoutePoint]? = nil
     var positionValidForSeconds: Double? = nil
     enum CodingKeys: String, CodingKey {
@@ -88,6 +100,21 @@ struct CommaRouteSnapshot: Decodable {
             guard destination != nil, routeVersion != nil, instruction != nil,
                   let age = ageSeconds, age <= 3 else { throw NavigationContractError.invalidResponse }
         }
+    }
+}
+
+struct TripArrival {
+    private var firstSample: Date?
+
+    mutating func update(distance: Double, remaining: Double, sample: Date) -> Bool {
+        guard distance <= 25, remaining <= 50 else { firstSample = nil; return false }
+        if let firstSample {
+            let elapsed = sample.timeIntervalSince(firstSample)
+            if (3...8).contains(elapsed) { return true }
+            if (0..<3).contains(elapsed) { return false }
+        }
+        firstSample = sample
+        return false
     }
 }
 
@@ -139,6 +166,28 @@ enum NavigationMapMotion {
     static func anchorY(height: Double, bottomInset: Double) -> Double {
         max(0, min(height, height - max(0, bottomInset) - 64))
     }
+    static func reliableCourse(speed: Double, displacement: Double, hasMeasuredSpeed: Bool) -> Bool {
+        // GPS course becomes unreliable near a standstill, including when fixes from two sources alternate.
+        speed >= 2.5 && (hasMeasuredSpeed || displacement >= 3)
+    }
+
+    static func carPlayAnimationDuration(interval: TimeInterval) -> TimeInterval {
+        // Use the sample cadence so the camera keeps moving between Bluetooth fixes.
+        min(4, max(0.1, interval))
+    }
+
+    // At the same street-detail zoom, a shorter map covers less ground ahead.
+    // Match the phone's ground distance half a viewport above the vehicle with a
+    // pitched perspective camera (Mapbox's focal length is 1.5 viewport heights).
+    static func carPlayCruisingPitch(_ pitch: Double, mapHeight: Double, phoneHeight: Double) -> Double {
+        guard pitch >= 45, pitch < 80, mapHeight > 0, mapHeight < phoneHeight else { return pitch }
+        let ray = atan(1.0 / 3.0)
+        let angle = pitch * .pi / 180 + ray
+        guard angle < .pi / 2 else { return pitch }
+        let matched = (acos((mapHeight / phoneHeight) * cos(angle)) - ray) * 180 / .pi
+        return min(80, pitch + 8, matched)
+    }
+
     static func cameraDistance(speed: Double, distanceToTurn: Double) -> Double {
         let speed = speed.isFinite ? min(55, max(0, speed)) : 0
         let cruising = min(3800, 1600 + speed * 65)
@@ -148,6 +197,13 @@ enum NavigationMapMotion {
         let fraction = min(1, max(0, (distanceToTurn - 30) / approach))
         let blend = fraction * fraction * (3 - 2 * fraction)
         return 1200 + (cruising - 1200) * blend
+    }
+
+    static func followPitch(cruising: Double, speed: Double, turnDistance: Double?) -> Double {
+        guard let meters = turnDistance, meters.isFinite, meters >= 0 else { return cruising }
+        let approach = min(360, max(230, (speed.isFinite ? speed : 0) * 15))
+        let t = min(1, max(0, (meters - 20) / (approach - 20)))
+        return 32 + (cruising - 32) * t * t * t
     }
 
     static func smoothDistance(_ current: Double, toward target: Double, elapsed: Double) -> Double {

@@ -3,6 +3,76 @@ import Combine
 import Security
 import CryptoKit
 
+private func galaxyMediaHeaders(_ response: HTTPURLResponse) -> [String: String] {
+    var headers: [String: String] = [:]
+    for name in ["content-type", "content-range", "accept-ranges", "content-disposition",
+                 "x-replay-epoch", "x-replay-next-sequence"] {
+        headers[name] = response.value(forHTTPHeaderField: name)
+    }
+    return headers
+}
+
+private func galaxyRequestTimeout(method: String, path: String) -> TimeInterval {
+    // The parked snapshot worker allows up to 24 seconds for the cabin camera.
+    if method == "POST", path == "/api/sentry/notifications/photo-test" { return 35 }
+    if let timeout = ZeroG.timeout(method: method, path: path) { return timeout }
+    // Preparing the first recording range on comma can take up to 30 seconds.
+    return method == "GET" && path.hasPrefix("/api/recordings/media/") ? 45 : 8
+}
+
+/// Comma finishes a ZeroG change even when the phone stops waiting, so the app checks the result instead of guessing.
+enum ZeroG {
+    static let path = "/api/zerog"
+    private static let builds: Set<String> = ["apply", "isolate", "install", "enable", "disable", "uninstall", "rebuild", "restore", "reset", "disableBlocked", "setting"]
+    private static let answers: Set<String> = ["inspect", "plan", "serviceAction"]
+
+    static func isChange(method: String, path: String) -> Bool { method == "POST" && path == Self.path }
+
+    static func timeout(method: String, path: String) -> TimeInterval? {
+        if isChange(method: method, path: path) { return 1210 }
+        return method == "GET" && path == Self.path ? 20 : nil
+    }
+
+    private static func json(_ data: Data) -> [String: Any] {
+        ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:]
+    }
+
+    static func isBuild(_ body: Data) -> Bool { (json(body)["action"] as? String).map(builds.contains) ?? false }
+
+    private static func reply(_ status: Int, _ value: [String: Any]) -> BridgeResponse {
+        BridgeResponse(id: UUID().uuidString, session: "zerog", counter: 0, status: status, headers: ["content-type": "application/json"],
+                       body: ((try? JSONSerialization.data(withJSONObject: value)) ?? Data()).base64EncodedString())
+    }
+
+    @MainActor static func result(of body: Data, now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                                  pause: (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) },
+                                  read: () async throws -> BridgeResponse) async throws -> BridgeResponse {
+        let sent = json(body)
+        let action = sent["action"] as? String ?? ""
+        guard !answers.contains(action), let revision = sent["revision"] as? String else {
+            return reply(504, ["error": "This took too long. Connect over Local Wi-Fi and try again."])
+        }
+        let deadline = now() + (builds.contains(action) ? 1200 : 60)
+        while now() < deadline {
+            try await pause(3_000_000_000)
+            let response: BridgeResponse
+            do { response = try await read() } catch {
+                try Task.checkCancellation()
+                continue
+            }
+            var state = json(response.bodyData)
+            if response.status == 401 { return response }
+            guard response.status == 200, let current = state["revision"] as? String else { continue }
+            guard current != revision || action == "refreshStore" && state["storeDue"] as? Bool == false else {
+                return reply(409, ["error": "The connection dropped and ZeroG shows no change. Reload before trying again."])
+            }
+            state["message"] = "ZeroG finished."
+            return reply(200, state)
+        }
+        return reply(504, ["error": "ZeroG may still be working. Stay parked and reload in a few minutes."])
+    }
+}
+
 /// Each request has an isolated, bounded buffer.
 final class BoundedHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = NSLock()
@@ -10,10 +80,19 @@ final class BoundedHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var buffer = Data()
     private var response: HTTPURLResponse?
     private var task: URLSessionDataTask?
-    private var session: URLSession?
     private var cancelled = false
     private let limit: Int
     init(limit: Int) { self.limit = limit }
+
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.connectionProxyDictionary = [:]
+        return URLSession(configuration: config)
+    }()
 
     static func load(_ request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
         let client = BoundedHTTP(limit: limit)
@@ -26,15 +105,10 @@ final class BoundedHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard !cancelled else { continuation.resume(throwing: CancellationError()); return }
         self.continuation = continuation
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.connectionProxyDictionary = [:]
-        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-        self.session = session
-        task = session.dataTask(with: request)
-        task?.resume()
+        let task = Self.session.dataTask(with: request)
+        task.delegate = self
+        self.task = task
+        task.resume()
     }
     private func cancel() {
         lock.lock(); cancelled = true; let task = task; lock.unlock()
@@ -62,8 +136,6 @@ final class BoundedHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         else if let error { callback?.resume(throwing: error) }
         else if let response { callback?.resume(returning: (buffer, response)) }
         else { callback?.resume(throwing: BridgeError.message("Invalid HTTP response.")) }
-        session.finishTasksAndInvalidate()
-        self.session = nil
     }
 }
 
@@ -101,6 +173,17 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
             throw BridgeError.message("Enter your comma’s local IP address, such as 192.168.10.85.")
         }
         return url
+    }
+    // The comma's local Galaxy screen encodes http://<ip>:8082/#/.
+    static func localQRAddress(_ payload: String) -> String? {
+        guard let parts = URLComponents(string: payload.trimmingCharacters(in: .whitespacesAndNewlines)),
+              parts.scheme == "http", parts.port == 8082, let host = parts.host,
+              parts.user == nil, parts.password == nil, parts.query == nil,
+              parts.percentEncodedPath.isEmpty || parts.percentEncodedPath == "/",
+              parts.percentEncodedFragment == nil || parts.percentEncodedFragment == "/",
+              let endpoint = try? Self.endpoint(host)
+        else { return nil }
+        return endpoint.host
     }
     func configure(address: String) throws {
         let new = try Self.endpoint(address)
@@ -165,8 +248,12 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
         connected = false; verifiedDeviceID = nil; generation = UUID().uuidString
         onEvent?(reason)
     }
+    private var firstContactProbe = false
+    private static let firstContactTimeout: TimeInterval = 3
     func probe() async -> Bool {
         guard endpoint != nil else { return false }
+        firstContactProbe = !connected
+        defer { firstContactProbe = false }
         pairingIdentityMismatch = false
         let expectedGeneration = generation
         probeNumber += 1
@@ -220,7 +307,7 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
             else {
                 pairingIdentityMismatch = expectedDeviceID?.hasPrefix("galaxy:") == true && persistent != nil && persistent != expectedDeviceID
                 status = pairingIdentityMismatch
-                    ? "This address belongs to a different pairing identity. Select your comma in Settings to verify it."
+                    ? "This address belongs to a different pairing identity. Select your comma in More to verify it."
                     : "Couldn’t verify the saved comma. Reconnect Bluetooth to confirm its identity."
                 onEvent?("Comma identity mismatch: saved=\(expectedDeviceID ?? "none"); received=\(identity ?? "none"). A legacy runtime pin needs Bluetooth verification or explicit local-only selection after a restart.")
             }
@@ -262,10 +349,11 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
             token = UUID()
             pending = Task {
                 let started = ProcessInfo.processInfo.systemUptime
-                onDiagnostic?("LAN session: authentication started; timeout=8s")
+                let authTimeout: TimeInterval = firstContactProbe ? Self.firstContactTimeout : 8
+                onDiagnostic?("LAN session: authentication started; timeout=\(Int(authTimeout))s")
                 defer { onDiagnostic?("LAN session: authentication finished; elapsed=\(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - started))s; cancelled=\(Task.isCancelled); superseded=\(original != generation)") }
                 var request = URLRequest(url: endpoint.appendingPathComponent("api/auth/session"))
-                request.timeoutInterval = 8
+                request.timeoutInterval = authTimeout
                 let (data, response) = try await load(request, 65_536)
                 onDiagnostic?("LAN session: HTTP \(response.statusCode); bytes=\(data.count)")
                 let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -306,7 +394,8 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
             request.httpMethod = method
             request.httpBody = body.isEmpty ? nil : body
             request.timeoutInterval = LocalRequest.isPackageUpload(method: method, target: path) ? LocalRequest.packageUploadTimeout
-                : (method == "POST" && path == LANPairing.windowPath ? 35 : method == "POST" && path == "/api/navigation/action" ? 25 : 8)
+                : (method == "POST" && path == LANPairing.windowPath ? 35 : method == "POST" && path == "/api/navigation/action" ? 25 : galaxyRequestTimeout(method: method, path: path))
+            if firstContactProbe { request.timeoutInterval = min(request.timeoutInterval, Self.firstContactTimeout) }
             for (name, value) in headers where ["accept", "range", "content-type"].contains(name.lowercased()) {
                 request.setValue(value, forHTTPHeaderField: name)
             }
@@ -355,14 +444,8 @@ final class LANTransport: ObservableObject, GalaxyRequestTransport {
     }
 
     private func bridgeResponse(_ data: Data, _ response: HTTPURLResponse) -> BridgeResponse {
-        var responseHeaders: [String: String] = [:]
-        for (key, value) in response.allHeaderFields {
-            if let name = key as? String, ["content-type", "content-range", "accept-ranges", "content-disposition"].contains(name.lowercased()) {
-                responseHeaders[name.lowercased()] = String(describing: value)
-            }
-        }
         return BridgeResponse(id: UUID().uuidString, session: generation, counter: 0, status: response.statusCode,
-                              headers: responseHeaders, body: data.base64EncodedString())
+                              headers: galaxyMediaHeaders(response), body: data.base64EncodedString())
     }
 }
 
@@ -408,9 +491,16 @@ final class PreferredTransport: ObservableObject, GalaxyRequestTransport {
         switch route { case .lan: lan; case .tunnel: tunnel; case .bluetooth: bluetooth }
     }
     var selectedRoute: ConnectionRoute? { routes.first { transport($0)?.connected == true } }
+    /// Screen transfers can use a verified network route even when regular requests prefer Bluetooth.
+    var galaxyScreenRoute: ConnectionRoute? { routes.first { $0 != .bluetooth && transport($0)?.connected == true } }
     var connected: Bool { selectedRoute != nil }
     var usesLAN: Bool { selectedRoute == .lan }
     private var localDelay: TimeInterval = 0.2
+    private var lanSoftFailures = 0
+    private static func isSoftNetworkFailure(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return code == .timedOut || code == .networkConnectionLost
+    }
     var localRefreshDelay: TimeInterval? { usesLAN ? localDelay : nil }
     var usesNetwork: Bool { selectedRoute == .lan || selectedRoute == .tunnel }
     var label: String { selectedRoute?.title ?? "Reconnecting…" }
@@ -435,7 +525,24 @@ final class PreferredTransport: ObservableObject, GalaxyRequestTransport {
     private var diagnosticAvailability: String {
         "available: lan=\(lan.connected), tunnel=\(tunnel?.connected ?? false), bluetooth=\(bluetooth.connected)"
     }
+    var onBuild: ((Bool) -> Void)?
     func request(path: String, method: String, headers: [String: String], body: Data) async throws -> BridgeResponse {
+        guard ZeroG.isChange(method: method, path: path), connected else {
+            return try await send(path: path, method: method, headers: headers, body: body)
+        }
+        let building = ZeroG.isBuild(body)
+        if building { onBuild?(true) }
+        defer { if building { onBuild?(false) } }
+        do {
+            let response = try await send(path: path, method: method, headers: headers, body: body)
+            guard [502, 504].contains(response.status) else { return response }
+        } catch { try Task.checkCancellation() }
+        recordDiagnostic("ZeroG change lost its answer; checking comma for the result")
+        return try await ZeroG.result(of: body) {
+            try await self.send(path: ZeroG.path, method: "GET", headers: ["accept": "application/json"], body: Data())
+        }
+    }
+    private func send(path: String, method: String, headers: [String: String], body: Data) async throws -> BridgeResponse {
         var lastError: Error = URLError(.notConnectedToInternet)
         diagnosticRequest += 1
         let requestID = diagnosticRequest
@@ -458,6 +565,7 @@ final class PreferredTransport: ObservableObject, GalaxyRequestTransport {
                 let response = try await chosen.request(path: path, method: method, headers: headers, body: body)
                 let elapsed = ProcessInfo.processInfo.systemUptime - started
                 if route == .lan {
+                    lanSoftFailures = 0
                     let target = response.status >= 400 ? 2.0 : min(2, max(0.2, elapsed * 2))
                     // Back off immediately; recover gradually rather than oscillating.
                     localDelay = target > localDelay ? target : max(target, localDelay * 0.9)
@@ -477,9 +585,17 @@ final class PreferredTransport: ObservableObject, GalaxyRequestTransport {
                 recordDiagnostic("Request #\(requestID) \(method) \(SecretGoodGalaxy.diagnosticPath(path)) failed over \(route.rawValue); elapsed=\(String(format: "%.3f", elapsed))s; mode=\(mode.rawValue); \(diagnosticAvailability); cancelled=\(Task.isCancelled); \(LANTransport.failureCode(error))")
                 if route == .lan { localDelay = 2 }
                 try Task.checkCancellation()
-                guard error is URLError, route != .bluetooth else { throw error }
-                if route == .lan { invalidateLAN("LAN request failed: " + LANTransport.failureCode(error)) }
-                else { invalidateTunnel("Tunnel request failed: " + LANTransport.failureCode(error)) }
+                let readOnly = ["GET", "HEAD"].contains(method)
+                let supersededRead = error is CancellationError && readOnly && route != .bluetooth
+                guard error is URLError || supersededRead, route != .bluetooth else { throw error }
+                if route == .lan {
+                    if supersededRead { recordDiagnostic("Request #\(requestID) \(method) \(SecretGoodGalaxy.diagnosticPath(path)) route changed mid-request; retrying on remaining routes") }
+                    else if Self.isSoftNetworkFailure(error) {
+                        lanSoftFailures += 1
+                        if lanSoftFailures >= 2 { lanSoftFailures = 0; invalidateLAN("LAN request failed: " + LANTransport.failureCode(error)) }
+                    } else { lanSoftFailures = 0; invalidateLAN("LAN request failed: " + LANTransport.failureCode(error)) }
+                }
+                else if !supersededRead { invalidateTunnel("Tunnel request failed: " + LANTransport.failureCode(error)) }
                 // An uncertain write must never be replayed on another connection.
                 guard ["GET", "HEAD"].contains(method) else {
                     recordDiagnostic("Request #\(requestID) \(method) \(SecretGoodGalaxy.diagnosticPath(path)) uncertain write: replay blocked")
@@ -703,7 +819,7 @@ final class TunnelTransport: ObservableObject, GalaxyRequestTransport {
         request.httpMethod = method; request.httpBody = body.isEmpty ? nil : body
         // comma may follow short links and geocode before answering a shared place.
         request.timeoutInterval = LocalRequest.isPackageUpload(method: method, target: path) ? LocalRequest.packageUploadTimeout
-            : method == "POST" && path == "/api/navigation/action" ? 25 : 8
+            : method == "POST" && path == "/api/navigation/action" ? 25 : galaxyRequestTimeout(method: method, path: path)
         request.setValue("galaxy_session=" + credential.cookie, forHTTPHeaderField: "Cookie")
         for (name, value) in headers where ["accept", "range", "content-type"].contains(name.lowercased()) { request.setValue(value, forHTTPHeaderField: name) }
         if !["GET", "HEAD"].contains(method) {
@@ -737,11 +853,8 @@ final class TunnelTransport: ObservableObject, GalaxyRequestTransport {
             invalidate("Unexpected Tunnel response (HTTP \(response.statusCode))")
             throw URLError(.badServerResponse)
         }
-        var filtered: [String: String] = [:]
-        for (key, value) in response.allHeaderFields {
-            if let key = key as? String, ["content-type", "content-range", "accept-ranges", "content-disposition"].contains(key.lowercased()) { filtered[key.lowercased()] = String(describing: value) }
-        }
-        return BridgeResponse(id: UUID().uuidString, session: generation, counter: 0, status: response.statusCode, headers: filtered, body: data.base64EncodedString())
+        return BridgeResponse(id: UUID().uuidString, session: generation, counter: 0, status: response.statusCode,
+                              headers: galaxyMediaHeaders(response), body: data.base64EncodedString())
     }
     func request(path: String, method: String, headers: [String: String], body: Data) async throws -> BridgeResponse {
         guard SecretGoodGalaxy.validTarget(path), ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].contains(method),
@@ -756,17 +869,28 @@ final class TunnelTransport: ObservableObject, GalaxyRequestTransport {
 
 @MainActor
 enum LANDiscoveryMatch {
-    static func first(addresses: [String], expectedDeviceID: String?, stillCurrent: () -> Bool,
-                      probe: (String, String) async -> Bool) async -> String? {
+    static func first(addresses: [String], expectedDeviceID: String?, stillCurrent: @escaping () -> Bool,
+                      probe: @escaping (String, String) async -> Bool) async -> String? {
         guard let identity = expectedDeviceID, !identity.isEmpty else { return nil }
         var seen = Set<String>()
+        var candidates: [String] = []
         for address in addresses.prefix(16) {
-            guard !Task.isCancelled, stillCurrent() else { return nil }
             guard seen.insert(address).inserted, (try? LANTransport.endpoint(address)) != nil else { continue }
-            let verified = await probe(address, identity)
-            guard !Task.isCancelled, stillCurrent() else { return nil }
-            if verified { return address }
+            candidates.append(address)
         }
-        return nil
+        guard !candidates.isEmpty, !Task.isCancelled, stillCurrent() else { return nil }
+        return await withTaskGroup(of: String?.self) { group in
+            for address in candidates {
+                group.addTask { @MainActor in
+                    guard !Task.isCancelled, stillCurrent() else { return nil }
+                    let verified = await probe(address, identity)
+                    return verified && !Task.isCancelled && stillCurrent() ? address : nil
+                }
+            }
+            for await result in group {
+                if let result { group.cancelAll(); return result }
+            }
+            return nil
+        }
     }
 }

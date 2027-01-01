@@ -9,11 +9,13 @@ final class SentryPush: ObservableObject {
     @Published private(set) var registered = false
     @Published private(set) var status = "Phone alerts off"
     @Published var openEvents = false
+    @Published private(set) var testingPhoto = false
     private var token = ""
     private var busy = false
     private var registeredDevice = ""
     private var permissionRequest = UUID()
     private var lastAttempt = Date.distantPast
+    private var refreshInterval: TimeInterval = 60
     var transport: (any GalaxyRequestTransport)?
     private let defaults: UserDefaults
     private let environment: String
@@ -92,8 +94,9 @@ final class SentryPush: ObservableObject {
 
     func synchronize() async {
         if registeredDevice != identity { registered = false }
+        let settled = registered && subscribed[identity] == token && !defaults.bool(forKey: "galaxy.sentry.enrollRequested")
         guard !busy, let transport, transport.connected, !identity.isEmpty,
-              now().timeIntervalSince(lastAttempt) >= 60 else { return }
+              now().timeIntervalSince(lastAttempt) >= (settled ? refreshInterval : 60) else { return }
         let device = identity
         guard enabled ? !token.isEmpty : subscribed[device] != nil else { return }
         busy = true
@@ -135,29 +138,65 @@ final class SentryPush: ObservableObject {
             registered = true
             registeredDevice = device
             let enrollment = (result["relayEnrollment"] as? [String: Any])?["state"] as? String
+            refreshInterval = enrollment == nil || enrollment == "enrolled" ? 300 : 60
             switch enrollment {
             case "enrolling", "rotating", "confirming": status = "Phone registered. Waiting for relay enrollment in Galaxy → Sentry."
             case "unenrolled", "revoked": status = (result["relayEnrollment"] as? [String: Any])?["automaticConfigured"] as? Bool == true ? "Enable alerts to enroll this comma automatically." : "Phone registered. Hosted alerts are not configured in this release yet."
             case "revoking": status = "Relay revocation pending. Push alerts are paused."
             case "actionRequired": status = "Relay authorization needs attention in Galaxy → Sentry."
-            default: status = result["appPushAvailable"] as? Bool == true ? "Registered. Send a test from Galaxy → Sentry." : "Registered. Configure the HTTPS push relay in Galaxy → Sentry."
+            default: status = result["appPushAvailable"] as? Bool == true ? "Registered. Park the car to send a photo test." : "Registered. Configure the HTTPS push relay in Galaxy → Sentry."
             }
         } catch { registered = false; status = "Couldn’t register phone alerts. Reconnect and check Galaxy’s relay settings." }
     }
 
-    func test() async {
-        guard enabled, registered, registeredDevice == identity, let transport, transport.connected else { return }
+    func testPhoto(camera: String, tunnelReady: Bool, over route: any GalaxyRequestTransport) async {
+        guard !testingPhoto, enabled, registered, registeredDevice == identity else { return }
+        guard tunnelReady else {
+            status = "Sign in to Galaxy Tunnel and use Automatic to test photo alerts."
+            return
+        }
+        guard route.connected else {
+            status = "Connect over Local Wi-Fi or Galaxy Tunnel to take a test photo."
+            return
+        }
+
+        testingPhoto = true
+        defer { testingPhoto = false }
+        let cameraName = camera == "cabin" ? "Cabin" : "Road"
+        let device = identity
+        status = "Taking a \(cameraName) camera photo…"
         do {
-            _ = try await request(["action": "test", "target": "app", "id": id], over: transport)
-            status = "Test queued. Check for a notification."
-        } catch { status = "Couldn’t send a test. Check the relay in Galaxy → Sentry." }
+            let body = try JSONSerialization.data(withJSONObject: ["id": id, "camera": camera])
+            let response = try await route.request(path: "/api/sentry/notifications/photo-test", method: "POST",
+                headers: ["Content-Type": "application/json"], body: body)
+            guard device == identity, enabled else { return }
+            switch response.status {
+            case 200:
+                let reply = try JSONSerialization.jsonObject(with: response.bodyData) as? [String: Any]
+                status = reply?["queued"] as? Bool == true
+                    ? "Photo test queued. Press and hold the notification to see the image."
+                    : "Couldn’t confirm the photo test. Check for a notification."
+            case 404:
+                status = "Photo test unavailable. Update Galaxy or reconnect to register this iPhone again."
+            case 409:
+                status = "Park the car before sending a photo test."
+            default:
+                let reply = try? JSONSerialization.jsonObject(with: response.bodyData) as? [String: Any]
+                status = reply?["error"] as? String ?? "Couldn’t send the photo test (HTTP \(response.status))."
+            }
+        } catch {
+            guard device == identity, enabled else { return }
+            status = "Couldn’t confirm the photo test. Check for a notification, then try again if needed."
+        }
     }
 }
 
 @MainActor
 final class SentryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        CrashCapture.shared.start()
         UNUserNotificationCenter.current().delegate = self
+        CalendarPlaces.registerBackgroundRefresh()
         SentryPush.shared.restore()
         return true
     }
@@ -165,11 +204,35 @@ final class SentryAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) { SentryPush.shared.registrationFailed() }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                            withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let type = notification.request.content.userInfo["type"] as? String
+        if type == CalendarPlaces.alertType {
+            Task { @MainActor in completion(AppModel.shared.navigationServices.navigation.navigating ? [] : [.banner, .sound, .list]) }
+            return
+        }
+        if type == HomeLinkStore.notificationType || type == NotificationSharing.testType { completion([.banner, .list]); return }
         Task { @MainActor in completion(SentryPush.shared.enabled ? [.banner, .sound, .list] : []) }
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                            withCompletionHandler completion: @escaping () -> Void) {
-        guard response.notification.request.content.userInfo["type"] as? String == "sentry" else { completion(); return }
+        let info = response.notification.request.content.userInfo
+        if info["type"] as? String == CalendarPlaces.alertType {
+            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+                  let latitude = info["latitude"] as? Double, let longitude = info["longitude"] as? Double else { completion(); return }
+            let name = info["name"] as? String ?? "Destination", address = info["address"] as? String ?? ""
+            Task { @MainActor in
+                CalendarPlaces.shared.open(name: name, address: address, latitude: latitude, longitude: longitude)
+                completion()
+            }
+            return
+        }
+        if info["type"] as? String == HomeLinkStore.notificationType {
+            Task { @MainActor in
+                AppModel.shared.tab = .car
+                completion()
+            }
+            return
+        }
+        guard info["type"] as? String == "sentry" else { completion(); return }
         Task { @MainActor in
             SentryPush.shared.openEvents = true
             AppModel.shared.tab = .galaxy

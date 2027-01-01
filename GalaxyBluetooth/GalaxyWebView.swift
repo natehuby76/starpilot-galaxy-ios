@@ -1,6 +1,56 @@
 import SwiftUI
 import WebKit
 
+struct GalaxyBarItem: Decodable, Identifiable, Equatable {
+    let id: String
+    let label: String
+    let selected: Bool
+    let disabled: Bool
+    var icon: String { Self.icon(for: id) }
+    static func icon(for id: String) -> String {
+        switch id {
+        case "home": return "house.fill"
+        case "toggles": return "switch.2"
+        case "tools": return "wrench.and.screwdriver"
+        case "navigation": return "signpost.right.and.left"
+        case "updates": return "arrow.triangle.2.circlepath"
+        case "routes": return "film.stack"
+        case "store": return "square.stack.3d.up"
+        case "back": return "chevron.backward"
+        case "search": return "magnifyingglass"
+        case "theme": return "circle.lefthalf.filled"
+        case "menu": return "list.bullet"
+        case "signout": return "rectangle.portrait.and.arrow.right"
+        default: return "square.grid.2x2"
+        }
+    }
+}
+
+struct StartupPage: Codable, Identifiable {
+    let id: String
+    let name: String
+    static let primary = [Self(id: "/", name: "Home"), Self(id: "/settings", name: "Toggles"),
+                          Self(id: "/tools", name: "Tools"), Self(id: "/recordings", name: "Routes")]
+    static let cacheKey = "galaxy.app.startupCatalog"
+    static var cached: [StartupPage] {
+        guard let data = UserDefaults.standard.data(forKey: cacheKey),
+              let pages = try? JSONDecoder().decode([StartupPage].self, from: data) else { return primary }
+        return pages
+    }
+    static func valid(_ id: String) -> Bool {
+        id == "/" || (id.utf8.count <= 256 && id.range(of: #"^(/|toggle:|section:)[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$"#, options: .regularExpression) != nil)
+    }
+    static func url(_ base: URL, for id: String) -> URL {
+        guard valid(id), var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return base }
+        if id.hasPrefix("/") { parts.fragment = id }
+        else {
+            parts.fragment = "/settings"
+            parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "startupPage", value: id)]
+        }
+        return parts.url ?? base
+    }
+}
+
 struct GalaxyDownloadedFile: Identifiable {
     let id = UUID()
     let url: URL
@@ -30,6 +80,67 @@ final class GalaxyPageDiagnostics: ObservableObject {
     var recover: ((Bool) -> Void)?
     @Published var darkAppearance: Bool?
     @Published var landscapeEditor = false
+    @Published var barItems: [GalaxyBarItem] = []
+    @Published var sections: [GalaxyBarItem] = []
+    @Published var deviceStatus = ""
+    fileprivate weak var barWebView: WKWebView?
+    var pendingStartupPage: String?
+    func startupPages() async -> [StartupPage] {
+        guard let web = barWebView, let value = try? await web.callAsyncJavaScript(
+            "return await window.__galaxyStartupPages?.()", arguments: [:], in: nil, contentWorld: .page),
+              let rows = value as? [[String: String]], !rows.isEmpty else { return StartupPage.cached }
+        var pages = rows.contains { $0["id"] == "/" } ? [] : StartupPage.primary
+        for row in rows {
+            guard let id = row["id"], let name = row["name"], StartupPage.valid(id), !name.isEmpty,
+                  !pages.contains(where: { $0.id == id }) else { continue }
+            pages.append(StartupPage(id: id, name: name))
+        }
+        if let data = try? JSONEncoder().encode(pages) { UserDefaults.standard.set(data, forKey: StartupPage.cacheKey) }
+        return pages
+    }
+
+    func takeStartupURL(_ base: URL) -> URL? {
+        guard let id = pendingStartupPage else { return nil }
+        pendingStartupPage = nil
+        return StartupPage.url(base, for: id)
+    }
+
+    func show(_ path: String) {
+        guard StartupPage.valid(path), path.hasPrefix("/") else { return }
+        guard ready else { request(nil, path); return }
+        setPage(path)
+    }
+
+    func open(_ id: String, path: String) {
+        guard ready else { request(id, path); return }
+        if let item = barItems.first(where: { $0.id == id }) { activate(item) } else { setPage(path) }
+    }
+
+    private var requested: (id: String?, path: String)?
+    private var ready: Bool { barWebView != nil && !stalled && (mounted || !barItems.isEmpty) }
+    private func request(_ id: String?, _ path: String) {
+        requested = (id, path)
+        if barWebView == nil || stalled || pendingStartupPage != nil { pendingStartupPage = path }
+    }
+    private func setPage(_ path: String) {
+        barWebView?.callAsyncJavaScript("location.hash = path", arguments: ["path": path], in: nil, in: .page, completionHandler: nil)
+    }
+    fileprivate func showRequestedPage() {
+        guard ready, let page = requested else { return }
+        requested = nil
+        guard let item = barItems.first(where: { $0.id == page.id && !$0.disabled }) else { setPage(page.path); return }
+        if !item.selected { activate(item) }
+    }
+
+    func activate(_ item: GalaxyBarItem) {
+        guard barItems.contains(item) || sections.contains(item), !item.disabled else { return }
+        if item.id == "theme", let dark = darkAppearance {
+            UserDefaults.standard.set((dark ? AppAppearance.light : AppAppearance.dark).rawValue, forKey: AppAppearance.key)
+            return
+        }
+        barWebView?.callAsyncJavaScript("window.__galaxyBarSelect?.(id)", arguments: ["id": item.id],
+                                        in: nil, in: .page, completionHandler: nil)
+    }
     @Published var copied = false
     @Published var stalled = false
     @Published var mounted = false
@@ -44,6 +155,9 @@ final class GalaxyPageDiagnostics: ObservableObject {
     }
     func begin() {
         deadline?.cancel()
+        barItems = []
+        sections = []
+        deviceStatus = ""
         started = Date(); mounted = false; stalled = false; landscapeEditor = false
         record("Page loading")
         deadline = Task { [weak self] in
@@ -56,6 +170,7 @@ final class GalaxyPageDiagnostics: ObservableObject {
     func rendered() {
         mounted = true; stalled = false; deadline?.cancel()
         record("Galaxy content rendered")
+        showRequestedPage()
     }
     func fail(_ event: String) { record(event); mounted = false; stalled = true; deadline?.cancel() }
     func retry() { reloadID = UUID() }
@@ -86,15 +201,17 @@ struct GalaxyWebView: View {
     @ObservedObject var diagnostics: GalaxyPageDiagnostics
     @AppStorage("galaxy.app.followGalaxyLanguage") private var followGalaxyLanguage = true
     var isActive = true
+    var localWiFi = false
     var bluetooth = false
+    var barFloats = true
     let report: () -> String
     var body: some View {
         ZStack {
-            GalaxyPage(url: url, requestKey: requestKey, diagnostics: diagnostics, isActive: isActive, bluetooth: bluetooth, followGalaxyLanguage: followGalaxyLanguage)
+            GalaxyPage(url: url, requestKey: requestKey, diagnostics: diagnostics, isActive: isActive, localWiFi: localWiFi, bluetooth: bluetooth, barFloats: barFloats, followGalaxyLanguage: followGalaxyLanguage)
                 .id(url.absoluteString + diagnostics.reloadID.uuidString)
             if diagnostics.stalled {
                 VStack(spacing: 16) {
-                    Image(systemName: "exclamationmark.bubble").font(.largeTitle).foregroundStyle(.purple)
+                    Image(systemName: "exclamationmark.bubble").accessibilityHidden(true).font(.largeTitle).foregroundStyle(.purple)
                     Text("Galaxy hasn’t loaded").font(.title2.bold())
                     Text("Copy the report so we can find what failed, or try loading the page again.")
                         .foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -138,11 +255,15 @@ private struct GalaxyPage: UIViewRepresentable {
 
     let diagnostics: GalaxyPageDiagnostics
     let isActive: Bool
+    let localWiFi: Bool
     let bluetooth: Bool
+    let barFloats: Bool
     let followGalaxyLanguage: Bool
     func makeCoordinator() -> Coordinator {
         let coordinator = Coordinator(origin: url, requestKey: requestKey, diagnostics: diagnostics)
         coordinator.isVisible = isActive
+        coordinator.localWiFi = localWiFi
+        coordinator.barFloats = barFloats
         return coordinator
     }
 
@@ -176,7 +297,14 @@ private struct GalaxyPage: UIViewRepresentable {
             localStorage.setItem('galaxy-preview-theme', theme);
             document.documentElement.dataset.theme = theme;
           };
-          syncTheme();
+          if (document.documentElement) syncTheme();
+          else document.addEventListener('DOMContentLoaded', syncTheme, {once: true});
+          document.addEventListener('click', event => {
+            if (event.isTrusted && event.target.closest?.('.gx-theme-toggle')) {
+              const dark = document.documentElement.dataset.theme !== 'dark';
+              window.webkit.messageHandlers.galaxyDiagnostics.postMessage({kind:'chooseTheme', dark});
+            }
+          }, true);
           phoneAppearance.addEventListener('change', () => {
             const dark = phoneAppearance.matches;
             if ((document.documentElement.dataset.theme === 'dark') !== dark) {
@@ -216,21 +344,24 @@ private struct GalaxyPage: UIViewRepresentable {
           editorCSS.textContent = `
             \(DuoLayout.isEnabled ? """
             /* Blend only the decorative backdrop; never fade the Galaxy controls. */
-            :root { --native-galaxy-edge: rgb(3.5% 3.5% 7.8%); }
-            :root[data-theme="light"] { --native-galaxy-edge: rgb(94% 91% 99%); }
             html, body { background: transparent !important; }
             /* Keep controls above the system home indicator when the page extends to the bottom edge. */
             .blur-nav { bottom: env(safe-area-inset-bottom, 0px) !important; }
             #galaxy-bg {
-              mask-image: linear-gradient(to bottom, black, black calc(100% - 48px), transparent),
+              mask-image: linear-gradient(to bottom, transparent, black 64px, black calc(100% - 48px), transparent),
                           linear-gradient(to right, black calc(100% - 96px), transparent);
               mask-composite: intersect;
+            }
+            @media (orientation: landscape) {
+              html.native-galaxy-pill:not(.native-layout-editor) #galaxy-app .gx-app {
+                background-image: linear-gradient(to left, var(--toolbar-edge), color-mix(in srgb, var(--toolbar-edge) 60%, transparent) 48px, transparent 148px) !important;
+              }
             }
 
             """ : """
             /* Blend only the decorative backdrop; never fade the Galaxy controls. */
-            :root { --native-galaxy-edge: rgb(3.5% 3.5% 7.8%); }
-            :root[data-theme="light"] { --native-galaxy-edge: rgb(94% 91% 99%); }
+            :root { --native-galaxy-edge: rgb(2.6% 2.2% 5.8%); }
+            :root[data-theme="light"] { --native-galaxy-edge: rgb(89.5% 85.5% 94.5%); }
             html, body { background: var(--native-galaxy-edge) !important; }
             /* Keep controls above the system home indicator when the page extends to the bottom edge. */
             .blur-nav { bottom: env(safe-area-inset-bottom, 0px) !important; }
@@ -241,7 +372,43 @@ private struct GalaxyPage: UIViewRepresentable {
 
             """)
 
+            /* Keep route actions in a scrollable area between the two navigation bars. */
+            @media (max-width: 767px) {
+              .gx-app:has(.gx-route-workspace) {
+                height: 100dvh; min-height: 0;
+              }
+              .gx-app:has(.gx-route-workspace) > .gx-appbar { flex: none; }
+              .gx-content:has(.gx-route-workspace) {
+                min-height: 0; overflow-y: auto; padding-bottom: var(--sp-3);
+              }
+              .gx-app:has(.gx-route-workspace) > .blur-nav {
+                position: relative; left: auto; bottom: auto !important; transform: none;
+                flex: none; margin: 0 auto env(safe-area-inset-bottom, 0px);
+              }
+            }
+
+            /* Blend the shell itself, including Galaxy versions without a #galaxy-bg canvas. */
+            html.native-galaxy-pill { --toolbar-edge: rgb(2.6% 2.2% 5.8%); }
+            html.native-galaxy-pill[data-theme="light"] { --toolbar-edge: rgb(89.5% 85.5% 94.5%); }
+            html.native-galaxy-pill:not(.native-layout-editor) .gx-app {
+              background-color: transparent !important;
+              background-image: linear-gradient(to bottom, var(--toolbar-edge), color-mix(in srgb, var(--toolbar-edge) 85%, transparent) 22px,
+                color-mix(in srgb, var(--toolbar-edge) 35%, transparent) 76px, transparent 148px) !important;
+            }
+            html.native-galaxy-pill { --bottomnav-height: 0px; --bottomnav-clearance: env(safe-area-inset-bottom, 0px); }
+            html.native-galaxy-pill .gx-app > .blur-nav,
+            html.native-galaxy-pill .gx-app > .gx-bottom-bar { display: none !important; }
+            html.native-galaxy-pill:not(.native-layout-editor) .gx-app > .gx-appbar:not(:has(.gx-searchbox.open)) { display: none !important; }
+            html.native-galaxy-pill:not(.native-layout-editor) .gx-appbar:has(.gx-searchbox.open) { padding-top: 0; }
+            html.native-galaxy-pill .gx-appbar:has(.gx-searchbox.open) :is(.gx-appbar__back, .gx-appbar__home, .gx-appbar__right, .gx-appbar__menu, .gx-theme-toggle) { display: none !important; }
+            html.native-galaxy-pill .gx-content { padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom, 0px)) !important; }
+            html.native-galaxy-floating:not(.native-layout-editor) { --bottomnav-clearance: 88px; scroll-padding: 8px 0 88px; }
+            html.native-galaxy-floating:not(.native-layout-editor) .gx-content { padding-top: 8px !important; padding-bottom: 96px !important; }
+            html.native-galaxy-pill .gx-breadcrumbs:not(:has(li:nth-child(3))) { display: none !important; }
+            html.native-galaxy-pill body > .gx-category-picker { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+            html.native-galaxy-pill body:has(> .gx-category-picker) .gx-content { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)) !important; }
             html.native-layout-editor .blur-nav,
+            html.native-layout-editor .gx-bottom-bar,
             html.native-layout-editor .gx-appbar__pill,
             html.native-layout-editor .gx-appbar__menu,
             html.native-layout-editor .gx-layout > .gx-page-header { display: none !important; }
@@ -280,8 +447,115 @@ private struct GalaxyPage: UIViewRepresentable {
             document.documentElement.classList.toggle('native-layout-editor', focused);
             try { window.webkit.messageHandlers.galaxyDiagnostics.postMessage({kind: 'editorFocus', active: focused}); } catch (_) {}
           };
+          // BEGIN GALAXY PILL
+          const primaryIcons = {'bi-house-fill':'home', 'bi-toggle-on':'toggles', 'bi-tools':'tools',
+            'bi-signpost-split':'navigation', 'bi-arrow-repeat':'updates', 'bi-camera-reels':'routes', 'bi-layers':'store'};
+          const wideScreen = matchMedia('(min-width: 768px)');
+          const headerSelectors = {back:'.gx-appbar__back', search:'.gx-search-toggle', theme:'.gx-theme-toggle', menu:'.gx-appbar__menu', signout:'.gx-appbar__right > button'};
+          let buttons = new Map();
+          let sectionButtons = new Map();
+          let lastSection = '';
+          let lastBar = '';
+          const isBlocked = el => el.disabled || !!el.closest(el.closest('.gx-drawer') ? '.gx-app[inert]' : '[inert]');
+          const syncBar = () => {
+            const header = document.querySelector('.gx-app > .gx-appbar');
+            const oldNav = document.querySelector('.gx-app > nav.blur-nav');
+            const bottomBar = document.querySelector('.gx-app > nav.gx-bottom-bar');
+            const drawer = document.querySelector('.gx-app > .gx-drawer');
+            const next = new Map();
+            let compatible = !!header && !!(oldNav || bottomBar && drawer);
+            let sections = null;
+            if (bottomBar && drawer) {
+              const home = bottomBar.querySelector('.gx-bottom-bar__home');
+              if (home) next.set('home', home);
+              sections = drawer.querySelector('.gx-nav-section--controls');
+              const choices = [...sections?.querySelectorAll('button') || []];
+              const active = choices.find(button => button.classList.contains('active'));
+              if (active) lastSection = active.textContent.trim();
+              const section = active || choices.find(button => button.textContent.trim() === lastSection) || choices[0];
+              if (section) next.set('toggles', section);
+              for (const button of drawer.querySelectorAll('.gx-nav-section:not(.gx-nav-section--controls) .gx-nav-item')) {
+                const icon = Object.keys(primaryIcons).find(name => button.querySelector('.' + name));
+                if (icon && !next.has(primaryIcons[icon])) next.set(primaryIcons[icon], button);
+              }
+            }
+            for (const button of oldNav?.querySelectorAll('button') || []) {
+              const icon = Object.keys(primaryIcons).find(name => button.querySelector('.' + name));
+              const id = icon ? primaryIcons[icon] : 'tab-' + next.size;
+              if (next.has(id)) { compatible = false; break; }
+              next.set(id, button);
+            }
+            compatible &&= next.has('home') && next.size >= 3 && next.size <= 7;
+            if (compatible) {
+              const supported = new Set([header.querySelector('.gx-appbar__home')]);
+              for (const [id, selector] of Object.entries(headerSelectors)) {
+                const button = header.querySelector(selector);
+                if (!button) continue;
+                supported.add(button);
+                if (id !== 'menu' || !bottomBar || wideScreen.matches) next.set(id, button);
+              }
+              compatible = [...header.querySelectorAll('button, a[href], input, select')].every(el => supported.has(el) || el.matches('input.gx-appbar__search'));
+            }
+            buttons = compatible ? next : new Map();
+            const sectionTitle = sections?.querySelector('.gx-nav-section__title')?.textContent.trim();
+            sectionButtons = new Map(compatible && sections ? [...sections.querySelectorAll('button')].map((el, index) => ['section-' + index, el]) : []);
+            const sectionItems = [...sectionButtons].map(([id, el]) => ({id, label:el.textContent.trim(), selected:el.classList.contains('active'), disabled:isBlocked(el)}));
+            const items = [...buttons].map(([id, el]) => ({id, label:(id === 'toggles' && sectionTitle || el.getAttribute('aria-label') || el.textContent || id).trim(),
+              selected:el.getAttribute('aria-current') === 'page' || el.classList.contains('active'),
+              disabled:isBlocked(el)}));
+            const device = header?.querySelector('.gx-appbar__right .gx-status-pill');
+            const status = device?.getAttribute('aria-label') || device?.textContent.trim() || '';
+            const payload = JSON.stringify({items,status,sections:sectionItems});
+            if (payload === lastBar) return;
+            lastBar = payload;
+            if (!compatible) document.documentElement.classList.remove('native-galaxy-pill', 'native-galaxy-floating');
+            window.webkit.messageHandlers.galaxyDiagnostics.postMessage({kind:'bar',items,status,sections:sectionItems});
+          };
+          const atHome = () => ['', '#', '#/'].includes(location.hash);
+          const goHome = () => window.webkit.messageHandlers.galaxyDiagnostics.postMessage({kind:'home'});
+          document.addEventListener('click', event => {
+            const link = event.target.closest?.('.gx-breadcrumbs li:first-child .gx-breadcrumbs__link');
+            if (!link || !document.documentElement.classList.contains('native-galaxy-pill')) return;
+            event.preventDefault(); event.stopImmediatePropagation();
+            goHome();
+          }, true);
+          window.__galaxyBarSelect = id => {
+            const el = buttons.get(id) || sectionButtons.get(id);
+            if (!el?.isConnected || isBlocked(el)) return;
+            if (id === 'back') {
+              if (atHome()) { goHome(); return; }
+              const arrived = () => { if (atHome()) goHome(); };
+              window.addEventListener('hashchange', arrived, {once:true});
+              setTimeout(() => window.removeEventListener('hashchange', arrived), 1500);
+            }
+            el.click();
+          };
+          window.__galaxyBarReady = (expanded, floating = false) => {
+            document.documentElement.classList.toggle('native-galaxy-pill', expanded && buttons.size > 0);
+            document.documentElement.classList.toggle('native-galaxy-floating', expanded && floating && buttons.size > 0);
+          };
+          const startBar = () => {
+            if (window !== window.top) return;
+            let queued = false;
+            const schedule = () => {
+              if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; syncBar(); }); }
+            };
+            const controls = '.gx-appbar, nav.blur-nav, .gx-bottom-bar, .gx-drawer';
+            const touchesBar = change => {
+              const target = change.target.nodeType === 1 ? change.target : change.target.parentElement;
+              if (target?.closest(controls) || target?.matches('.gx-app')) return true;
+              return [...change.addedNodes, ...change.removedNodes].some(node =>
+                node.nodeType === 1 && (node.matches(controls) || node.querySelector(controls)));
+            };
+            new MutationObserver(changes => { if (changes.some(touchesBar)) schedule(); }).observe(document.body, {subtree:true, childList:true, characterData:true,
+              attributes:true, attributeFilter:['class','aria-current','aria-label','aria-expanded','disabled','inert']});
+            wideScreen.addEventListener('change', schedule);
+            syncBar();
+          };
+          // END GALAXY PILL
           const startEditorPresentation = () => {
             document.head.appendChild(editorCSS);
+            startBar();
             new MutationObserver(syncEditor).observe(document.body, {childList: true, subtree: true});
             editorScreen.addEventListener('change', syncEditor);
             syncEditor();
@@ -435,19 +709,26 @@ private struct GalaxyPage: UIViewRepresentable {
         """
         config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let webView = WKWebView(frame: .zero, configuration: config)
+        diagnostics.barWebView = webView
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.isOpaque = false
-        webView.backgroundColor = DuoLayout.isEnabled ? .clear : UIColor(red: 0.035, green: 0.035, blue: 0.078, alpha: 1)
+        webView.backgroundColor = DuoLayout.isEnabled ? .clear : StarPilotTheme.toolbarColor(dark: true)
         if DuoLayout.isEnabled { webView.scrollView.backgroundColor = .clear }
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.load(URLRequest(url: url))
+        webView.load(URLRequest(url: diagnostics.takeStartupURL(url) ?? url))
         return webView
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
         uiView.evaluateJavaScript("window.__galaxyBluetooth = \(bluetooth ? "true" : "false")", completionHandler: nil)
+        if isActive, let startup = diagnostics.takeStartupURL(url) { uiView.load(URLRequest(url: startup)) }
         context.coordinator.isVisible = isActive
+        context.coordinator.localWiFi = localWiFi
+        if context.coordinator.barFloats != barFloats {
+            context.coordinator.barFloats = barFloats
+            if !diagnostics.barItems.isEmpty { context.coordinator.syncBar(uiView) }
+        }
         context.coordinator.syncVisibility(uiView)
         context.coordinator.syncPush(uiView)
         context.coordinator.syncShare(uiView)
@@ -464,8 +745,14 @@ private struct GalaxyPage: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
+        var localWiFi = false
+        var barFloats = true
+        private var replayExport: Task<Void, Never>?
         private var downloads: [ObjectIdentifier: (WKDownload, URL?)] = [:]
         var isVisible = true
+        func syncBar(_ webView: WKWebView) {
+            webView.evaluateJavaScript("window.__galaxyBarReady?.(true, \(barFloats))", completionHandler: nil)
+        }
         var wasFollowingLanguage = false
         func syncVisibility(_ webView: WKWebView) {
             webView.evaluateJavaScript("window.__galaxySetVisible?.(\(isVisible ? "true" : "false"))", completionHandler: nil)
@@ -511,6 +798,22 @@ private struct GalaxyPage: UIViewRepresentable {
                   let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
             let path = LoopbackServer.reportPath(body["path"] as? String ?? "")
             switch kind {
+            case "bar":
+                guard message.frameInfo.isMainFrame, let webView = message.webView, diagnostics.barWebView === webView,
+                      let items = body["items"] as? [[String: Any]], items.count <= 12,
+                      let data = try? JSONSerialization.data(withJSONObject: items),
+                      let bar = try? JSONDecoder().decode([GalaxyBarItem].self, from: data) else { return }
+                if diagnostics.barItems != bar { diagnostics.barItems = bar }
+                diagnostics.showRequestedPage()
+                let rows = body["sections"] as? [[String: Any]] ?? []
+                let sections = rows.count <= 24 ? (try? JSONSerialization.data(withJSONObject: rows))
+                    .flatMap { try? JSONDecoder().decode([GalaxyBarItem].self, from: $0) } ?? [] : []
+                if diagnostics.sections != sections { diagnostics.sections = sections }
+                let status = body["status"] as? String ?? ""
+                if diagnostics.deviceStatus != status { diagnostics.deviceStatus = status }
+                syncBar(webView)
+            case "home":
+                if message.frameInfo.isMainFrame { AppModel.shared.tab = .car }
             case "language":
                 guard message.frameInfo.isMainFrame,
                       UserDefaults.standard.object(forKey: "galaxy.app.followGalaxyLanguage") as? Bool ?? true,
@@ -524,10 +827,14 @@ private struct GalaxyPage: UIViewRepresentable {
                         if let webView = message.webView { self.syncPush(webView) }
                     }
                 }
+            case "chooseTheme":
+                if message.frameInfo.isMainFrame, let dark = body["dark"] as? Bool {
+                    UserDefaults.standard.set((dark ? AppAppearance.dark : AppAppearance.light).rawValue, forKey: AppAppearance.key)
+                }
             case "theme":
                 if message.frameInfo.isMainFrame, let dark = body["dark"] as? Bool {
                     diagnostics.darkAppearance = dark
-                    let background = DuoLayout.isEnabled ? UIColor.clear : (dark ? UIColor(red: 0.035, green: 0.035, blue: 0.078, alpha: 1) : UIColor(red: 0.94, green: 0.91, blue: 0.99, alpha: 1))
+                    let background = DuoLayout.isEnabled ? UIColor.clear : StarPilotTheme.toolbarColor(dark: dark)
                     message.webView?.backgroundColor = background
                     message.webView?.scrollView.backgroundColor = background
                 }
@@ -585,7 +892,10 @@ private struct GalaxyPage: UIViewRepresentable {
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = action.request.url else { decisionHandler(.cancel); return }
             if isLocal(url) {
-                if action.shouldPerformDownload {
+                if action.request.httpMethod == "GET", url.path == "/api/replay/export-download" {
+                    decisionHandler(.cancel)
+                    saveReplay(authorized(action.request))
+                } else if action.shouldPerformDownload {
                     decisionHandler(.cancel)
                     webView.startDownload(using: authorized(action.request)) { [weak self] download in
                         self?.track(download)
@@ -633,8 +943,70 @@ private struct GalaxyPage: UIViewRepresentable {
         func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
             track(download)
         }
+        private func saveReplay(_ request: URLRequest) {
+            guard replayExport == nil, downloads.isEmpty, diagnostics.downloadedFile == nil else { return }
+            diagnostics.record("Replay export download started")
+            replayExport = Task {
+                defer { replayExport = nil }
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                do {
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let destination = try await Self.writeReplay(request, in: directory, chunkLimit: { self.localWiFi ? 8 * Wire.maxBody : 2 * Wire.maxBody })
+                    try Task.checkCancellation()
+                    diagnostics.offerDownload(destination)
+                } catch {
+                    try? FileManager.default.removeItem(at: directory)
+                    if !Task.isCancelled { diagnostics.downloadFailed(error) }
+                }
+            }
+        }
+
+        private static func writeReplay(_ original: URLRequest, in directory: URL, chunkLimit: () -> Int) async throws -> URL {
+            var offset = 0
+            var total: Int?
+            var destination: URL?
+            var file: FileHandle?
+            defer { try? file?.close() }
+            repeat {
+                try Task.checkCancellation()
+                let chunkSize = chunkLimit()
+                var request = original
+                let end = min(total ?? Int.max, offset + chunkSize) - 1
+                request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
+                let (data, response) = try await BoundedHTTP.load(request, limit: chunkSize)
+                guard response.mimeType == "video/mp4", !data.isEmpty else { throw URLError(.badServerResponse) }
+                if response.statusCode == 200, offset == 0, response.value(forHTTPHeaderField: "Content-Range") == nil {
+                    total = data.count
+                } else {
+                    let range = response.value(forHTTPHeaderField: "Content-Range") ?? ""
+                    guard response.statusCode == 206, let rawSize = range.split(separator: "/").last,
+                          let size = Int(rawSize), size > offset, size <= Int.max - 8 * Wire.maxBody,
+                          total == nil || total == size,
+                          data.count == min(size - offset, chunkSize),
+                          range == "bytes \(offset)-\(offset + data.count - 1)/\(size)" else {
+                        throw URLError(.badServerResponse)
+                    }
+                    total = size
+                }
+                if file == nil {
+                    let name = response.suggestedFilename ?? ""
+                    let safe = name.range(of: #"^[A-Za-z0-9_-]+\.mp4$"#, options: .regularExpression) != nil
+                    let url = directory.appendingPathComponent(safe ? name : "replay.mp4")
+                    guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+                    file = try FileHandle(forWritingTo: url)
+                    destination = url
+                }
+                try file?.write(contentsOf: data)
+                offset += data.count
+            } while offset != total
+            try file?.close()
+            file = nil
+            guard let destination else { throw URLError(.zeroByteResource) }
+            return destination
+        }
+
         private func track(_ download: WKDownload) {
-            guard downloads.isEmpty, diagnostics.downloadedFile == nil else {
+            guard replayExport == nil, downloads.isEmpty, diagnostics.downloadedFile == nil else {
                 download.cancel { _ in }
                 return
             }
@@ -678,6 +1050,7 @@ private struct GalaxyPage: UIViewRepresentable {
             diagnostics.downloadFailed(error)
         }
         func cancelDownloads() {
+            replayExport?.cancel()
             let active = downloads.values
             downloads.removeAll()
             for (download, destination) in active {

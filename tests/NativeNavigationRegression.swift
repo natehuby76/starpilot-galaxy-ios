@@ -16,6 +16,16 @@ import Foundation
             afterRead?()
             return make(200, data)
         }
+        if path == "/api/navigation/phone-trip" {
+            precondition(method == "POST")
+            let payload = try JSONSerialization.jsonObject(with: body) as! [String: Any]
+            writes.append(payload)
+            guard payload["revision"] as? String == response["revision"] as? String else { return make(409, Data()) }
+            response["activeRouteSource"] = "iphone"
+            response["revision"] = "replacement"
+            response["destination"] = payload["destination"]
+            return make(200, try JSONSerialization.data(withJSONObject: response))
+        }
         precondition(method == "POST" && path == "/api/navigation/action")
         let payload = try JSONSerialization.jsonObject(with: body) as! [String: Any]
         writes.append(payload)
@@ -33,9 +43,84 @@ import Foundation
 @main struct NativeNavigationRegression {
     static func tryPath(_ version: String?) -> String { try! NativeNavigationAPI.statusPath(version: version) }
     @MainActor static func main() async throws {
+        if #available(macOS 13.0, *) {
+            precondition(NavigationDistanceUnits.metric.measurement(999).unit == .meters)
+            precondition(NavigationDistanceUnits.metric.measurement(1000).value == 1)
+            let mile = NavigationDistanceUnits.imperial.measurement(1609.344)
+            precondition(mile.unit == .miles && abs(mile.value - 1) < 0.00001)
+        }
+        let status = NativeComma().response
+        let legacyFeed = try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: status))
+        precondition(legacyFeed.phoneTripRevision == nil)
+        var handoff = status
+        handoff["activeRouteSource"] = "iphone"
+        let phoneFeed = try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: handoff))
+        precondition(phoneFeed.phoneTripRevision == "a")
+        handoff["status"] = "routeUnavailable"
+        handoff["phoneRouteTripOnroad"] = true
+        handoff["destination"] = ["name": "Trip", "latitude": 43, "longitude": -80] as [String: Any]
+        let missed = try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: handoff))
+        precondition(missed.needsPhoneReroute(for: "a", offRouteSamples: 0))
+        precondition(!missed.needsPhoneReroute(for: "new trip", offRouteSamples: 10))
+        precondition(!legacyFeed.needsPhoneReroute(for: "a", offRouteSamples: 10))
+        precondition(!missed.needsPhoneRoute, "an active iPhone trip reroutes through its own revision")
+        var offline = handoff
+        offline["activeRouteSource"] = "comma"
+        offline["phoneRouteTripVersion"] = 1
+        let unreachable = try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: offline))
+        precondition(unreachable.needsPhoneRoute && unreachable.revision == "a")
+        offline["status"] = "routing"
+        let stillRouting = try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: offline))
+        precondition(!stillRouting.needsPhoneRoute)
+        offline["status"] = "routeUnavailable"
+        offline.removeValue(forKey: "phoneRouteTripVersion")
+        let olderComma = try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: offline))
+        precondition(!olderComma.needsPhoneRoute,
+                     "older comma software cannot take an iPhone route")
+        handoff["phoneRouteTripOnroad"] = false
+        let parkedOnly = try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: handoff))
+        precondition(!parkedOnly.needsPhoneReroute(for: "a", offRouteSamples: 10))
+        let peer = NativeComma()
+        let target = try NavigationDestination(name: "Test", latitude: 43, longitude: -80)
+        let body = Data("{}".utf8)
+        let replacement = try await NativeNavigationAPI.sendPhoneTrip(destination: target, route: body, revision: "a",
+            supportsOnroad: true, transport: peer, stillCurrent: { true })
+        precondition(replacement == "replacement" && peer.writes.count == 1)
+        do {
+            _ = try await NativeNavigationAPI.sendPhoneTrip(destination: target, route: body, revision: "a",
+                supportsOnroad: true, transport: peer, stillCurrent: { true })
+            preconditionFailure("Replaced a different trip")
+        } catch is PhoneTripRejection { }
+        precondition(peer.writes.count == 2 && peer.reads.isEmpty, "A conflict must never refresh and replay the write")
+        do {
+            _ = try await NativeNavigationAPI.sendPhoneTrip(destination: target, route: body, revision: replacement,
+                supportsOnroad: true, transport: peer, stillCurrent: { false })
+            preconditionFailure("A cancelled trip was sent")
+        } catch is CancellationError { }
+        precondition(peer.writes.count == 2)
+        precondition(NavigationMapMotion.carPlayAnimationDuration(interval: 1) == 1)
+        precondition(NavigationMapMotion.carPlayAnimationDuration(interval: 2.5) == 2.5)
+        precondition(NavigationMapMotion.carPlayAnimationDuration(interval: 5) == 4)
+        precondition(!NavigationMapMotion.reliableCourse(speed: 0.4, displacement: 9, hasMeasuredSpeed: true))
+        precondition(!NavigationMapMotion.reliableCourse(speed: 5, displacement: 0.4, hasMeasuredSpeed: false))
+        precondition(NavigationMapMotion.reliableCourse(speed: 6, displacement: 4, hasMeasuredSpeed: true))
+        let landscapePitch = NavigationMapMotion.carPlayCruisingPitch(68, mapHeight: 300, phoneHeight: 800)
+        precondition((68...76).contains(landscapePitch) && landscapePitch > 68)
+        let ray = atan(1.0 / 3.0)
+        let phoneReach = 800 / cos(68 * .pi / 180 + ray)
+        let carReach = 300 / cos(landscapePitch * .pi / 180 + ray)
+        precondition(abs(carReach / phoneReach - 1) < 0.0001)
+        precondition(NavigationMapMotion.carPlayCruisingPitch(68, mapHeight: 880, phoneHeight: 800) == 68)
+        precondition(NavigationMapMotion.carPlayCruisingPitch(0, mapHeight: 300, phoneHeight: 800) == 0)
+        precondition(NavigationMapMotion.carPlayCruisingPitch(80, mapHeight: 300, phoneHeight: 800) == 80)
         let straight = [RoutePoint(latitude: 43, longitude: -80), RoutePoint(latitude: 43.01, longitude: -80)]
         let beside = RoutePoint(latitude: 43.005, longitude: -79.9999)
         let aligned = NavigationMapMotion.routeAligned(beside, route: straight)
+        precondition(NavigationMapMotion.followPitch(cruising: 68, speed: 12, turnDistance: nil) == 68)
+        precondition(NavigationMapMotion.followPitch(cruising: 68, speed: 12, turnDistance: 400) == 68)
+        precondition(NavigationMapMotion.followPitch(cruising: 68, speed: 12, turnDistance: 20) == 32)
+        precondition(NavigationMapMotion.followPitch(cruising: 68, speed: 0, turnDistance: 165) < 45)
+        precondition((32..<68).contains(NavigationMapMotion.followPitch(cruising: 68, speed: 12, turnDistance: 80)))
         precondition(abs(aligned.longitude + 80) < 0.0000001 && abs(aligned.latitude - beside.latitude) < 0.0000001)
         let offRoute = RoutePoint(latitude: 43.005, longitude: -79.999)
         precondition(NavigationMapMotion.routeAligned(offRoute, route: straight) == offRoute)
@@ -65,6 +150,11 @@ import Foundation
         precondition(NativeNavigationAPI.guidanceRemaining(ageUpperBound: 3, elapsed: .infinity) == 0)
         let comma = NativeComma()
         let destination = try NavigationDestination(name: "Test", latitude: 40, longitude: -110)
+        let beforeGPS = NativeComma()
+        beforeGPS.response.removeValue(forKey: "routeKey")
+        beforeGPS.response.removeValue(forKey: "route")
+        _ = try await NativeNavigationAPI.command(.start(destination), transport: beforeGPS, stillCurrent: { true })
+        precondition(beforeGPS.writes.count == 1, "Sending a destination cannot require guidance geometry")
         let read = try await NativeNavigationAPI.command(.read, transport: comma, stillCurrent: { true })
         let readDestination = try NavigationCommand.activeDestination(in: read)
         precondition(readDestination == nil)
@@ -101,6 +191,19 @@ import Foundation
         state["instruction"] = ["text":"Turn left", "maneuverType":"turn", "maneuverModifier":"left", "distanceMeters":100, "remainingDistanceMeters":1000, "remainingDurationSeconds":200]
         func snapshot() throws -> CommaRouteSnapshot { try NativeNavigationAPI.snapshot(JSONSerialization.data(withJSONObject: state)) }
         let active = try snapshot()
+        var proximity = TripArrival()
+        let now = Date()
+        precondition(!proximity.update(distance: 12, remaining: 450, sample: now))
+        precondition(!proximity.update(distance: 12, remaining: 20, sample: now))
+        precondition(!proximity.update(distance: 90, remaining: 20, sample: now.addingTimeInterval(2)))
+        precondition(!proximity.update(distance: 12, remaining: 20, sample: now.addingTimeInterval(4)))
+        precondition(!proximity.update(distance: 12, remaining: 20, sample: now.addingTimeInterval(15)))
+        precondition(proximity.update(distance: 12, remaining: 20, sample: now.addingTimeInterval(18)))
+        precondition(!active.arrived)
+        state["status"] = "arrived"
+        let arrival = try snapshot()
+        precondition(arrival.arrived)
+        state["status"] = "guiding"
         precondition(active.status == "active" && active.ageSeconds == 3 && active.routePoints?.count == 2 && active.position != nil)
         precondition(tryPath(active.routeVersion) == "/api/navigation/status?routeKey=0123456789abcdef")
         state["location"] = ["latitude":40, "longitude":-110, "validForMs":2500] as [String:Any]

@@ -12,8 +12,9 @@ private struct DiscordCredentials: Codable {
 }
 
 // Budget the encoded request, including JSON escaping, rather than character count.
+// Discord rejects attachments over 10 MiB on servers without boosts.
 enum DiagnosticReportBudget {
-    static let maximumBytes = 16 * 1024 * 1024
+    static let maximumBytes = 8 * 1024 * 1024
     private static let datedEvent = try! NSRegularExpression(pattern: #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}.* "#)
     private static let benignStatus = try! NSRegularExpression(pattern:
         #"\b(?:fail(?:ed|ures?)?|errors?|disconnect(?:ed|s|ions?)?|cancel(?:led|ed|lations?)?|unavailable|unconfirmed|timeouts?)\s*=\s*(?:false|no|none|nil|null|0(?:\.0+)?)(?=$|[\s,;)\]}])"#,
@@ -370,6 +371,14 @@ struct DiscordReportSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Label("App and connection issues only", systemImage: "exclamationmark.triangle")
+                        .font(.headline)
+                    Text("Use this form for problems with the StarPilot app, Bluetooth, or Wi-Fi. For vehicle issues or driving behavior, post in the Discord channel below.")
+                    if let url = URL(string: "https://discord.com/channels/1387432184121393333/1506463404863389806") {
+                        Link("Report car and driving issues on Discord", destination: url)
+                    }
+                }
                 Section {
                     Label("StarPilot support", systemImage: "bubble.left.and.text.bubble.right.fill")
                         .font(.headline).foregroundStyle(brandPurple)

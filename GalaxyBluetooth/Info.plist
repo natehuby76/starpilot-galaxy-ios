@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>SentryAPNsEnvironment</key>
 	<string>$(APS_ENVIRONMENT)</string>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Discord sign-in</string><key>CFBundleURLSchemes</key><array><string>starpilot-discord</string></array></dict><dict><key>CFBundleURLName</key><string>Shared destination</string><key>CFBundleURLSchemes</key><array><string>starpilot</string></array></dict></array>
@@ -18,7 +20,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.5</string>
+	<string>2.0.1</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
@@ -38,8 +40,14 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Suggest today's event locations as destinations and tell you when to leave.</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>link.galaxy.bluetooth.natehuby76.calendar-refresh</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the Galaxy link QR code displayed on your comma to set up Tunnel.</string>
+	<string>Scan Galaxy QR codes displayed on your comma to connect over Local Wi-Fi or set up Tunnel.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect directly to your comma's Galaxy Bluetooth bridge.</string>
 	<key>NSBonjourServices</key>
@@ -88,6 +96,7 @@
 	<array>
 		<string>bluetooth-central</string>
 		<string>location</string>
+		<string>fetch</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

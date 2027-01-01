@@ -47,6 +47,7 @@ final class CompanionDiagnostics: ObservableObject {
     var lan: LANTransport?
     var phoneActive = true { didSet { updateActivity() } }
     private var task: Task<Void, Never>?
+    var carPlayShowingMap = false
     private var telemetryTask: Task<Void, Never>?
     private var reconnectCount = 0
     private var retryDelay = 1.0
@@ -128,6 +129,7 @@ final class CompanionDiagnostics: ObservableObject {
         }
     }
     private func pollDiagnostics() async {
+        guard !carPlayShowingMap || (phoneVisible && phoneActive) else { return }
         let interval = transport?.localRefreshDelay.map { max(1, $0) } ?? 3
         guard Date().timeIntervalSince(lastDiagnostics) >= interval, let transport, transport.connected else { return }
         lastDiagnostics = Date()
@@ -167,6 +169,7 @@ final class CompanionDiagnostics: ObservableObject {
 }
 
 struct CompanionView: View {
+    @AppStorage(AppPreference.liveScreenAwake) private var keepAwake = true
     @ObservedObject var diagnostics: CompanionDiagnostics
     private let purple = Color(red: 0.55, green: 0.36, blue: 0.96)
     var body: some View {
@@ -174,8 +177,9 @@ struct CompanionView: View {
             if diagnostics.live { liveView } else { diagnosticView }
         }
         .background(Color(uiColor: .systemBackground))
-        .onAppear { diagnostics.phoneVisible = true; UIApplication.shared.isIdleTimerDisabled = diagnostics.live }
-        .onChange(of: diagnostics.live) { _, live in UIApplication.shared.isIdleTimerDisabled = live }
+        .onAppear { diagnostics.phoneVisible = true; UIApplication.shared.isIdleTimerDisabled = diagnostics.live && keepAwake }
+        .onChange(of: diagnostics.live) { _, live in UIApplication.shared.isIdleTimerDisabled = live && keepAwake }
+        .onChange(of: keepAwake) { _, enabled in UIApplication.shared.isIdleTimerDisabled = diagnostics.live && enabled }
         .onDisappear { diagnostics.phoneVisible = false; UIApplication.shared.isIdleTimerDisabled = false }
     }
     private var liveView: some View {
@@ -213,7 +217,7 @@ struct CompanionView: View {
                         .padding(8).background(purple.opacity(0.18), in: Capsule()).foregroundStyle(purple)
                 }
                 HStack(spacing: 12) {
-                    Image(systemName: "car.side.fill").font(.title2).foregroundStyle(purple)
+                    Image(systemName: "car.side.fill").accessibilityHidden(true).font(.title2).foregroundStyle(purple)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(drivingStatus).font(.headline)
                         Text(diagnostics.fresh ? "Telemetry connected" : "Waiting for fresh telemetry")
@@ -323,7 +327,7 @@ struct CompanionView: View {
     }
     private var copyButton: some View {
         Button(diagnostics.copiedLog ? "Copied diagnostics" : "Copy diagnostics", systemImage: diagnostics.copiedLog ? "checkmark" : "doc.on.doc") {
-            UIPasteboard.general.string = diagnostics.diagnosticLog()
+            UIPasteboard.general.string = ConnectionEventLog.redact(diagnostics.diagnosticLog())
             diagnostics.copiedLog = true
         }.buttonStyle(.bordered).tint(purple)
     }

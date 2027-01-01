@@ -1,0 +1,26 @@
+{
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "phone": "00112233445566ff",
+  "to-phone": {
+    "message": {
+      "v": 1,
+      "seq": 1700000000000,
+      "at": 1700000000,
+      "home": {
+        "name": "Test home é",
+        "offer": null
+      }
+    },
+    "sealed": "uTFdp5o+TodOH35qzGswPxXMYx6KmZa8swrlQoWnINFod4AWPC7+GuujhKI9H6rL1lsYrQbKeUSXuO31RqQG8/Kb7AF0JdgLVX/jNkTPmimUaoxiSb1GV0ehGvuauo29zFlgcrY0TsTno1yRXqDeB8p9NA=="
+  },
+  "to-home": {
+    "message": {
+      "v": 1,
+      "id": "abababababababababababababababab",
+      "at": 1700000000,
+      "action": "garage_open",
+      "target": "cover.garage"
+    },
+    "sealed": "teDx26U16d0RIjMm1ozvVUBfmSpifjTfjHIVzzxkuBpzGPImLEVvNSadmg7Hznl3hCIBiFEsnNPpbO0amUW4XKfSIEPq5lv/m1bMPhDmvkw2A4VfT5f4Pb5Fi0NJKaGCHp3xbupDDru7fsOSf+cuzGIeokg3UyXdm7zFo2ya0hdKeDMkZVyRUkPq"
+  }
+}

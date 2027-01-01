@@ -32,8 +32,15 @@ final class CommaConnection: ObservableObject {
         guard connected, !setupInProgress else { throw BridgeError.message("Finish connection setup before using navigation.") }
         if let identity = deviceIdentity { return identity }
         let before = session
-        let response = try await transport.request(path: nativeNavigation ? "/data/runtime.json" : "/api/params?key=DongleId", method: "GET", headers: [:], body: Data())
-        guard connected, session == before, response.status == 200 else { throw BridgeError.message("Connection changed while verifying comma.") }
+        let bluetoothRuntime = nativeNavigation && transport.selectedRoute == .bluetooth
+        let path = bluetoothRuntime ? "/api/companion/runtime" : (nativeNavigation ? "/data/runtime.json" : "/api/params?key=DongleId")
+        var response = try await transport.request(path: path, method: "GET", headers: [:], body: Data())
+        guard connected, session == before else { throw BridgeError.message("Connection changed while verifying comma.") }
+        if bluetoothRuntime, response.status == 404 || (response.status == 200 && NativeNavigationAPI.identity(response.bodyData) == nil) {
+            response = try await transport.request(path: "/data/runtime.json", method: "GET", headers: [:], body: Data())
+        }
+        guard connected, session == before else { throw BridgeError.message("Connection changed while verifying comma.") }
+        guard response.status == 200 else { throw BridgeError.message("Couldn’t verify comma over \(transport.label) (HTTP \(response.status)).") }
         let identity = nativeNavigation ? NativeNavigationAPI.identity(response.bodyData) : String(data: response.bodyData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let identity, identity.count == 16, identity.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { throw BridgeError.message("Comma identity unavailable.") }
         verifiedIdentity = identity; identitySession = networkSession
@@ -41,20 +48,21 @@ final class CommaConnection: ObservableObject {
         return identity
     }
     // Navigation commands never use the general settings or params write endpoints.
-    func navigation(_ command: NavigationCommand) async throws -> Data {
+    func navigation(_ command: NavigationCommand, willSend: () -> Void = {}) async throws -> Data {
         guard connected, !setupInProgress else { throw BridgeError.message("Finish connection setup before sending navigation.") }
         if nativeNavigation {
             let before = session
             let data = try await NativeNavigationAPI.command(command, transport: transport,
                 expectedRevision: nativeReadRevision?.session == before ? nativeReadRevision?.revision : nil,
                 routeVersion: nativeRouteVersion?.session == before ? nativeRouteVersion?.version : nil,
-                stillCurrent: { self.session == before })
+                willSend: willSend, stillCurrent: { self.session == before })
             if case .read = command, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let value = object["nativeRevision"] as? String {
                 nativeReadRevision = (before, value)
             } else { nativeReadRevision = nil }
             return data
         }
         let before = session
+        willSend()
         let response = try await transport.request(path: command.path, method: command.method,
             headers: ["content-type": "application/json"], body: try command.body())
         guard before == session else { throw BridgeError.message("Connection changed. Check comma before trying again.") }
@@ -64,6 +72,29 @@ final class CommaConnection: ObservableObject {
         }
         return response.bodyData
     }
+    func startPhoneTrip(destination: NavigationDestination, route: Data, willSend: () -> Void) async throws -> String {
+        let before = session
+        guard connected, deviceIdentity != nil, !setupInProgress else { throw BridgeError.message("Connect to your paired comma first.") }
+        let status = try await transport.request(path: "/api/navigation/status", method: "GET", headers: [:], body: Data())
+        guard before == session, status.status == 200,
+              let info = try JSONSerialization.jsonObject(with: status.bodyData) as? [String: Any],
+              info["phoneRouteTripVersion"] as? Int == 1, let revision = info["revision"] as? String else {
+            throw BridgeError.message("Your connected comma needs software that supports starting an iPhone route.")
+        }
+        return try await sendPhoneTrip(destination: destination, route: route, revision: revision,
+                                       supportsOnroad: info["phoneRouteTripOnroad"] as? Bool == true, willSend: willSend)
+    }
+
+    // The server atomically checks this revision. A reroute must use the revision
+    // acknowledged for our trip, even if another device has since selected a route.
+    func sendPhoneTrip(destination: NavigationDestination, route: Data, revision: String, supportsOnroad: Bool, willSend: () -> Void = {}) async throws -> String {
+        let before = session
+        guard connected, deviceIdentity != nil, !setupInProgress else { throw BridgeError.message("Reconnect to your paired comma.") }
+        return try await NativeNavigationAPI.sendPhoneTrip(destination: destination, route: route, revision: revision,
+                                                           supportsOnroad: supportsOnroad, transport: transport, willSend: willSend,
+                                                           stillCurrent: { self.session == before && self.connected })
+    }
+
     func commaIsParked() async -> Bool? {
         guard connected else { return nil }
         let before = session
@@ -100,7 +131,8 @@ final class CommaConnection: ObservableObject {
             let response = try await transport.request(path: try NativeNavigationAPI.statusPath(version: version), method: "GET", headers: [:], body: Data())
             guard before == session, response.status == 200 else { throw BridgeError.message("Comma navigation status unavailable (HTTP \(response.status)).") }
             let decoded = try NativeNavigationAPI.decode(response.bodyData)
-            let snapshot = try NativeNavigationAPI.snapshot(response.bodyData)
+            var snapshot = try NativeNavigationAPI.snapshot(decoded)
+            snapshot.bluetoothDispatchDate = response.bluetoothDispatchDate
             if let version = snapshot.routeVersion { nativeRouteVersion = (before, version) }
             let state = "Navigation feed: \(decoded.status); enabled: \(decoded.enabled); map key configured: \(decoded.hasKey); instruction: \(snapshot.instruction != nil)"
             if requestID == 1 || requestID % 30 == 0 || state != lastFeedState {

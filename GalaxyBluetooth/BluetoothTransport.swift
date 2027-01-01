@@ -20,6 +20,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
     @Published var connecting = false
     @Published private(set) var connectionFailed = false
     @Published private(set) var pairingRecoveryNeeded = false
+    @Published private(set) var commaForgotPhone = false
     private var authenticationFailures = 0
 
     private func noteAuthenticationFailure(phase: String, message: String) {
@@ -79,12 +80,28 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
     private var central: CBCentralManager!
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var peripheral: CBPeripheral?
+    /// True once the person taps Allow on iOS's alert to share notifications with this comma.
+    var notificationsAuthorized: Bool { ancsAuthorizationReported || (peripheral?.ancsAuthorized ?? false) }
+    private var ancsAuthorizationReported = false
+    /// When iOS last reported notification sharing turned off for this comma (Don't Allow).
+    private(set) var notificationsDeclinedAt: Date?
+    /// Notification setup's one link refresh connects with Apple's ANCS option so iOS reports the Allow answer;
+    /// ordinary reconnects never set this.
+    var requireNotificationsOnNextConnect = false
     private var rx: CBCharacteristic?
     private var tx: CBCharacteristic?
     private var notify: CBCharacteristic?
+    private var bond: CBCharacteristic?
+    private var bondRead: CheckedContinuation<Void, Error>?
+    private var bondReadID: UUID?
+    private var bondReadSent = false
+    private var bondTimeout: Task<Void, Never>?
+    private var healthNotificationBond = false
+    var notificationBondSupported: Bool { healthNotificationBond || bond != nil }
     private var key: SymmetricKey?
     private var keyText = ""
     private var session = ""
+    var connectedDeviceID: UUID? { connected ? peripheral?.identifier : nil }
     var sessionIdentifier: String { session }
     private(set) var catalogSHA256: String?
     private var supportsReadStream = false
@@ -99,6 +116,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
     private var counter: UInt64 = 0
     private var queue: [Pending] = []
     private var priorityStreak = 0
+    private var dispatchDate = Date.distantPast
     private var requestStarted = 0.0
     private var receivedPackets = 0
     private var receivedWireBytes = 0
@@ -137,7 +155,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
     }
     var diagnosticSummary: String {
         let saved = UserDefaults.standard.string(forKey: "galaxy.bluetooth.device")
-        return "attempt=\(connectionAttempt); phase=\(connectionPhase); retry wait=\(String(format: "%.1f", max(0, reconnectNotBefore - ProcessInfo.processInfo.systemUptime)))s; state=\(central.state.rawValue); saved device=\(saved != nil); saved ID valid=\(saved.flatMap(UUID.init(uuidString:)) != nil); scanning=\(isScanning); connecting=\(connecting); verified=\(connected); paired handshake=\(pairingVerified); recovery scan=\(reconnectTarget != nil); failed connections=\(failedConnections); queued requests=\(queue.count); request active=\(active != nil); RX=\(rx != nil); TX=\(tx != nil); read stream=\(supportsReadStream); notifications=\(supportsNotifications); last reconnect=\(lastReconnectReason)"
+        return "attempt=\(connectionAttempt); phase=\(connectionPhase); retry wait=\(String(format: "%.1f", max(0, reconnectNotBefore - ProcessInfo.processInfo.systemUptime)))s; state=\(central.state.rawValue); saved device=\(saved != nil); saved ID valid=\(saved.flatMap(UUID.init(uuidString:)) != nil); scanning=\(isScanning); connecting=\(connecting); verified=\(connected); paired handshake=\(pairingVerified); comma removed pairing=\(commaForgotPhone); recovery scan=\(reconnectTarget != nil); failed connections=\(failedConnections); queued requests=\(queue.count); request active=\(active != nil); RX=\(rx != nil); TX=\(tx != nil); read stream=\(supportsReadStream); notifications=\(supportsNotifications); last reconnect=\(lastReconnectReason)"
     }
     private func reconnectDecision(_ reason: String) {
         guard reason != lastReconnectReason else { return }
@@ -230,7 +248,13 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
         connectionAttempt += 1
         connectionStarted = ProcessInfo.processInfo.systemUptime
         beginConnectionPhase("link")
-        central.connect(found, options: nil)
+        if requireNotificationsOnNextConnect {
+            requireNotificationsOnNextConnect = false
+            onEvent?("Bluetooth connecting with the notification-sharing option; authorized=\(found.ancsAuthorized)")
+            central.connect(found, options: [CBConnectPeripheralOptionRequiresANCS: true])
+        } else {
+            central.connect(found, options: nil)
+        }
     }
 
     func disconnect(reason: String = "Bluetooth connection closed") {
@@ -248,11 +272,14 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
         connected = false
         connecting = false
         failAll(BridgeError.message("Bluetooth connection closed."))
+        finishBondRead(.failure(NotificationBondError.disconnected))
         if let peripheral { central.cancelPeripheralConnection(peripheral) }
         peripheral = nil
         rx = nil
         tx = nil
         notify = nil
+        bond = nil
+        healthNotificationBond = false
         session = ""
         counter = 0
         priorityStreak = 0
@@ -280,6 +307,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
         else if lower.contains("push stalled") { reason = "Bluetooth notification transfer stalled" }
         else if lower.contains("cancelled") { reason = "Bluetooth request cancelled during transfer" }
         else if lower.contains("timed out") { reason = "Bluetooth connection timed out" }
+        else if lower.contains("cberrordomain 14") { reason = "Bluetooth pairing removed on comma" }
         else if lower.contains("pairing") { reason = "Bluetooth pairing or authentication failed" }
         else if lower.contains("encrypt") || lower.contains("verify bluetooth") { reason = "Bluetooth encrypted response failed" }
         else if lower.hasPrefix("bluetooth operation failed:") { reason = message }
@@ -318,7 +346,8 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
                 pump()
             }
         }, onCancel: { [weak self] in
-            DispatchQueue.main.async { self?.cancel(id) }
+            let transport = self
+            DispatchQueue.main.async { transport?.cancel(id) }
         })
     }
 
@@ -328,7 +357,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
             queue.remove(at: index).completion.resume(throwing: CancellationError())
         } else if active?.id == id {
             if Self.canDrainCancellation(method: active?.method, requestSent: writeIndex >= outgoing.count) {
-                // Finish read-only requests even if their outgoing frame is still being sent.
+                // Finish the outgoing frame so the encrypted stream stays aligned; the reply is dropped.
                 activeCancelled = true
             } else {
                 failConnection("Request cancelled. Reconnect before sending another request.")
@@ -337,7 +366,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
     }
 
     static func canDrainCancellation(method: String?, requestSent: Bool) -> Bool {
-        method == "GET" || requestSent
+        method != nil
     }
 
     static func useNotifications(method: String, path: String, supported: Bool, fastReads: Bool = false) -> Bool {
@@ -350,7 +379,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
 
     static func backgroundRead(_ path: String) -> Bool {
         let endpoint = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
-        return ["/api/device/state", "/api/system/monitor", "/api/local-access", "/api/models/status", "/api/software/status", "/api/drives/stats"].contains(endpoint)
+        return ["/api/device/state", "/api/system/monitor", "/api/local-access", "/api/models/status", "/api/software/status", "/api/drives/stats", "/api/zerog/panels"].contains(endpoint)
     }
 
     static func nextRequestIndex(methods: [String], paths: [String], priorityStreak: Int) -> Int {
@@ -375,11 +404,14 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
     }
 
     private func pump() {
+        // Hold new requests so the pairing sheet cannot stall a transfer's acknowledgements.
+        if active == nil, bondRead != nil { sendBondRead(); return }
         guard active == nil, !queue.isEmpty, let peripheral, let key, !session.isEmpty else { return }
         let index = Self.nextRequestIndex(methods: queue.map(\.method), paths: queue.map(\.path), priorityStreak: priorityStreak)
         active = queue.remove(at: index)
         guard let active else { return }
         priorityStreak = index > 0 ? min(3, priorityStreak + 1) : 0
+        dispatchDate = Date()
         requestStarted = ProcessInfo.processInfo.systemUptime
         receivedPackets = 0
         receivedWireBytes = 0
@@ -450,9 +482,71 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
         outgoing = []
         notificationBuffer = []
         if activeCancelled { previous?.completion.resume(throwing: CancellationError()) }
-        else { previous?.completion.resume(with: result) }
+        else {
+            previous?.completion.resume(with: result.map { value in
+                var response = value
+                response.bluetoothDispatchDate = dispatchDate
+                return response
+            })
+        }
         activeCancelled = false
         pump()
+    }
+
+    /// Reading this encrypted characteristic makes iOS bond the LE link, which lets comma receive notifications over ANCS.
+    func readNotificationBond() async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler(operation: {
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                guard connected, peripheral != nil else { continuation.resume(throwing: NotificationBondError.disconnected); return }
+                guard bond != nil else { continuation.resume(throwing: NotificationBondError.unavailable); return }
+                guard bondRead == nil else { continuation.resume(throwing: NotificationBondError.busy); return }
+                bondRead = continuation
+                bondReadID = id
+                bondReadSent = false
+                onEvent?("Notification bond read queued; active request=\(active != nil)")
+                bondTimeout = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 45_000_000_000)
+                    guard !Task.isCancelled, let self, self.bondReadID == id else { return }
+                    self.finishBondRead(.failure(NotificationBondError.timedOut))
+                }
+                pump()
+            }
+        }, onCancel: { [weak self] in
+            DispatchQueue.main.async { if self?.bondReadID == id { self?.finishBondRead(.failure(CancellationError())) } }
+        })
+    }
+
+    private func sendBondRead() {
+        guard !bondReadSent, let peripheral, let bond else { return }
+        bondReadSent = true
+        onEvent?("Notification bond read sent")
+        peripheral.readValue(for: bond)
+    }
+
+    private func finishBondRead(_ result: Result<Void, Error>) {
+        bondTimeout?.cancel()
+        bondTimeout = nil
+        guard let continuation = bondRead else { return }
+        bondRead = nil
+        bondReadID = nil
+        bondReadSent = false
+        switch result {
+        case .success: onEvent?("Notification bond read finished: bonded")
+        case .failure(let error): onEvent?("Notification bond read failed: \(error)")
+        }
+        continuation.resume(with: result)
+        pump()
+    }
+
+    nonisolated static func bondFailure(_ error: Error) -> NotificationBondError {
+        let error = error as NSError
+        if error.domain == CBATTErrorDomain, [CBATTError.insufficientAuthentication.rawValue, CBATTError.insufficientEncryption.rawValue,
+                                               CBATTError.insufficientAuthorization.rawValue].contains(error.code) { return .declined }
+        if error.domain == CBErrorDomain, error.code == CBError.Code.peerRemovedPairingInformation.rawValue { return .staleBond }
+        if error.domain == CBErrorDomain, error.code == CBError.Code.encryptionTimedOut.rawValue { return .timedOut }
+        return .failed
     }
 
     private func failAll(_ error: Error) {
@@ -492,9 +586,17 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard peripheral == self.peripheral else { return }
         beginConnectionPhase("services")
-        onEvent?("Bluetooth link established; discovering Galaxy service")
+        onEvent?("Bluetooth link established; discovering Galaxy service; notifications authorized=\(peripheral.ancsAuthorized)")
         peripheral.readRSSI()
         peripheral.discoverServices([CBUUID(string: Wire.service)])
+    }
+
+    func centralManager(_ central: CBCentralManager, didUpdateANCSAuthorizationFor peripheral: CBPeripheral) {
+        onEvent?("Bluetooth notification sharing authorization changed: authorized=\(peripheral.ancsAuthorized)")
+        if peripheral == self.peripheral {
+            ancsAuthorizationReported = peripheral.ancsAuthorized
+            notificationsDeclinedAt = peripheral.ancsAuthorized ? nil : Date()
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
@@ -506,6 +608,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
         guard peripheral == self.peripheral else { return }
         if let error = error as NSError?, error.domain == CBErrorDomain,
            error.code == CBError.Code.peerRemovedPairingInformation.rawValue {
+            commaForgotPhone = true
             failConnection("Bluetooth operation failed: comma removed its Bluetooth pairing information (CBErrorDomain 14). In iPhone Settings > Bluetooth, forget the comma entry if listed, then reconnect in StarPilot. Your saved app key has not been removed.")
             return
         }
@@ -514,6 +617,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         guard peripheral == self.peripheral else { return }
+        if let error, Self.bondFailure(error) == .staleBond { finishBondRead(.failure(NotificationBondError.staleBond)) }
         recordConnectionFailure()
         disconnect(reason: "Bluetooth peer disconnected: \(error.map { LANTransport.failureCode($0) } ?? "no OS error supplied")")
         connectionFailed = error != nil && central.state == .poweredOn
@@ -527,7 +631,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
         }
         beginConnectionPhase("characteristics")
         onEvent?("Bluetooth Galaxy service found; discovering characteristics")
-        peripheral.discoverCharacteristics([CBUUID(string: Wire.rx), CBUUID(string: Wire.tx), CBUUID(string: Wire.info), CBUUID(string: Wire.notify)], for: service)
+        peripheral.discoverCharacteristics([CBUUID(string: Wire.rx), CBUUID(string: Wire.tx), CBUUID(string: Wire.info), CBUUID(string: Wire.notify), CBUUID(string: Wire.bond)], for: service)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
@@ -536,10 +640,11 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
         rx = service.characteristics?.first { $0.uuid == CBUUID(string: Wire.rx) }
         tx = service.characteristics?.first { $0.uuid == CBUUID(string: Wire.tx) }
         notify = service.characteristics?.first { $0.uuid == CBUUID(string: Wire.notify) }
+        bond = service.characteristics?.first { $0.uuid == CBUUID(string: Wire.bond) }
         guard rx != nil, tx != nil, let info = service.characteristics?.first(where: { $0.uuid == CBUUID(string: Wire.info) }) else {
             failConnection("The comma bridge has incompatible Bluetooth characteristics."); return
         }
-        onEvent?("Bluetooth capabilities: characteristics=\(service.characteristics?.count ?? 0); RX properties=\(rx?.properties.rawValue ?? 0); TX properties=\(tx?.properties.rawValue ?? 0); notify present=\(notify != nil); write limit=\(peripheral.maximumWriteValueLength(for: .withResponse))")
+        onEvent?("Bluetooth capabilities: characteristics=\(service.characteristics?.count ?? 0); RX properties=\(rx?.properties.rawValue ?? 0); TX properties=\(tx?.properties.rawValue ?? 0); notify present=\(notify != nil); notification bond present=\(bond != nil); write limit=\(peripheral.maximumWriteValueLength(for: .withResponse))")
         beginConnectionPhase("challenge")
         onEvent?("Bluetooth characteristics ready; reading handshake challenge")
         peripheral.readValue(for: info)
@@ -567,6 +672,15 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral == self.peripheral else { return }
+        if characteristic.uuid == CBUUID(string: Wire.bond) {
+            if let error {
+                onEvent?("Notification bond read error: \(LANTransport.failureCode(error))")
+                finishBondRead(.failure(Self.bondFailure(error)))
+            } else {
+                finishBondRead(characteristic.value == Data([1]) ? .success(()) : .failure(NotificationBondError.failed))
+            }
+            return
+        }
         if let error { failConnection("Bluetooth operation failed: \(LANTransport.failureCode(error))"); return }
         guard let data = characteristic.value else { failConnection("Empty Bluetooth response."); return }
         if characteristic.uuid == CBUUID(string: Wire.notify) {
@@ -593,6 +707,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
                     }
                     self.catalogSHA256 = health.catalogSHA256
                     self.supportsReadStream = health.readStream == true
+                    self.healthNotificationBond = health.notificationBond == true
                     self.pairingVerified = true
                     if health.notificationStream == true, let notify = self.notify, notify.properties.contains(.notify) {
                         self.beginConnectionPhase("notification subscription")
@@ -646,6 +761,7 @@ final class BluetoothTransport: NSObject, ObservableObject, GalaxyRequestTranspo
         if let peripheral { UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: "galaxy.bluetooth.device") }
         failedConnections = 0
         reconnectNotBefore = 0
+        commaForgotPhone = false
         connectionPhase = "ready"
         phaseStarted = ProcessInfo.processInfo.systemUptime
         connected = true

@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Darwin
 
 /// A local-only HTTP client for the one configured comma endpoint.
 @MainActor
@@ -33,9 +34,54 @@ final class PrivateLANHTTP {
         // A private comma address must never follow the phone's cellular default
         // route when its Wi-Fi network has no internet. Keep Ethernet/VPN routes
         // eligible rather than requiring Wi-Fi specifically.
-        let parameters = NWParameters.tcp
+        let tcp = NWProtocolTCP.Options()
+        // A long ZeroG build sends nothing until it ends, so notice when comma goes away.
+        tcp.enableKeepalive = request.timeoutInterval > 60
+        tcp.keepaliveIdle = 15
+        tcp.keepaliveInterval = 5
+        tcp.keepaliveCount = 6
+        let parameters = NWParameters(tls: nil, tcp: tcp)
         parameters.prohibitedInterfaceTypes = [.cellular]
+        if let source = Self.directLANSource(for: host) {
+            parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(source), port: .any)
+        }
         connection = NWConnection(host: NWEndpoint.Host(host), port: 8082, using: parameters)
+    }
+
+    // A hotspot host can have cellular as its default path and a tunnel that
+    // claims the comma's address. Bind the socket to the directly attached LAN.
+    private static func directLANSource(for host: String) -> String? {
+        var peer = in_addr()
+        guard inet_pton(AF_INET, host, &peer) == 1 else { return nil }
+        var interfaces: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&interfaces) == 0 else { return nil }
+        defer { freeifaddrs(interfaces) }
+        var current = interfaces
+        var longestPrefix = 0
+        var bestSource: String?
+        while let entry = current?.pointee {
+            current = entry.ifa_next
+            let flags = entry.ifa_flags
+            guard flags & UInt32(IFF_UP | IFF_BROADCAST) == UInt32(IFF_UP | IFF_BROADCAST),
+                  flags & UInt32(IFF_LOOPBACK | IFF_POINTOPOINT) == 0,
+                  let address = entry.ifa_addr, address.pointee.sa_family == sa_family_t(AF_INET),
+                  let netmask = entry.ifa_netmask else { continue }
+            var local = UnsafeRawPointer(address).assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr
+            let mask = UnsafeRawPointer(netmask).assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr.s_addr
+            let prefix = mask.nonzeroBitCount
+            guard prefix > 0, prefix >= longestPrefix, peer.s_addr != local.s_addr,
+                  (peer.s_addr & mask) == (local.s_addr & mask) else { continue }
+            var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            guard inet_ntop(AF_INET, &local, &buffer, socklen_t(buffer.count)) != nil else { continue }
+            let source = String(cString: buffer)
+            if prefix > longestPrefix {
+                longestPrefix = prefix
+                bestSource = source
+            } else if source != bestSource {
+                bestSource = nil
+            }
+        }
+        return bestSource
     }
     static func load(_ request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
         guard let url = request.url, url.scheme == "http", url.port == 8082, let host = url.host,
@@ -137,6 +183,7 @@ final class PrivateLANHTTP {
 struct LANHTTPParser {
     let limit: Int
     let headOnly: Bool
+    let repeatedHeaders: Bool
     private var buffer = Data()
     private var body = Data()
     private var status: Int?
@@ -149,7 +196,9 @@ struct LANHTTPParser {
     var diagnosticSummary: String {
         "HTTP=\(status ?? 0); expected=\(length ?? -1); buffered=\(buffer.count); decoded=\(body.count); chunked=\(chunked)"
     }
-    init(limit: Int, headOnly: Bool) { self.limit = limit; self.headOnly = headOnly }
+    init(limit: Int, headOnly: Bool, repeatedHeaders: Bool = false) {
+        self.limit = limit; self.headOnly = headOnly; self.repeatedHeaders = repeatedHeaders
+    }
     mutating func consume(_ data: Data, ended: Bool) throws -> LocalResponse? {
         buffer.append(data)
         guard buffer.count + body.count <= limit + 16_388 else { throw URLError(.dataLengthExceedsMaximum) }
@@ -165,7 +214,9 @@ struct LANHTTPParser {
             for line in lines.dropFirst() {
                 guard let colon = line.firstIndex(of: ":"), colon != line.startIndex else { throw URLError(.cannotParseResponse) }
                 let name = line[..<colon].lowercased()
-                guard headers[name] == nil else { throw URLError(.cannotParseResponse) }
+                guard headers[name] == nil || (repeatedHeaders && !["content-length", "transfer-encoding", "content-encoding"].contains(name)) else {
+                    throw URLError(.cannotParseResponse)
+                }
                 headers[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
             }
             if let coding = headers["content-encoding"], coding.lowercased() != "identity" { throw URLError(.cannotDecodeContentData) }

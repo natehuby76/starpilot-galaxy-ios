@@ -21,6 +21,16 @@ import Foundation
     func synchronize() async {}
 }
 
+enum CompanionTab { case car, connections }
+@MainActor final class CarStore {
+    static let shared = CarStore()
+    func tick(watching: Bool) {}
+}
+@MainActor final class HomeLinkStore {
+    static let shared = HomeLinkStore()
+    func tick(watching: Bool) {}
+}
+
 enum ConnectionMode: String { case automatic, bluetooth, lan }
 @MainActor final class Bluetooth {
     var connected = false, connecting = false, isScanning = false
@@ -58,6 +68,7 @@ enum ConnectionMode: String { case automatic, bluetooth, lan }
 @MainActor final class Assets { var readyRoot: URL?; var status = "" }
 @MainActor final class Log { func recordState(_ key: String, _ event: String) {} }
 @MainActor final class MonitorProbe {
+    var tab = CompanionTab.connections
     let connectionLog = Log()
     let tunnel = Tunnel()
     let bluetooth = Bluetooth(), lan = LAN(), transport = Transport(), discovery = Discovery()
@@ -74,12 +85,15 @@ enum ConnectionMode: String { case automatic, bluetooth, lan }
     var selectingDiscoveredComma = false
     var pairingResetNeeded = false
     var wantsConnection = true, pairingInProgress = false, openingGalaxy = false, offerAudioPairing = false
+    var phoneSetupRequest: Int? = nil
+    func beginPhoneSetup(_ setup: Int) {}
     var mode = ConnectionMode.automatic
     var pairingKey = "saved", address = "", connectionMessage = "", lastRoute = ""
     var lastReconnect = Date.distantPast, lastGalaxyMatch = Date.distantPast
     var tunnelProbeTask: Task<Void, Never>?
     var phoneActive = true, carPlayActive = false
     var lanProbeTask: Task<Void, Never>?
+    var lastHealthyLANProbe = Date.distantPast
     func learnAddress() async {}
     func discoverAutomaticLAN() {}
     func logConnection(_ reason: String) {}

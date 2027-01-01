@@ -1,4 +1,5 @@
 import Foundation
+import CoreText
 
 @MainActor final class UIImage {
     init?(systemName: String) {}
@@ -36,12 +37,40 @@ import Foundation
     let overflowParents = NSMapTable<CPTemplate, CPTemplate>.weakToStrongObjects()
     var notices: [String] = []
     func notice(_ message: String) { notices.append(message) }
+    func localizedCarPlay(_ text: String) -> String { text }
     init(_ controller: CPInterfaceController) { self.controller = controller }
 __PRODUCTION_METHODS__
 }
 @main struct NavigationRegression {
     @MainActor static func main() {
         let controller = CPInterfaceController(), probe = NavigationProbe(controller)
+        let description = "Adjusts following distance. 🚘 " + String(repeating: "LongSettingName", count: 8) + "\nSaved on your comma."
+        let lines = probe.descriptionLines(NSAttributedString(string: description), width: 120)
+        precondition(lines.count > 2)
+        precondition(lines.joined().filter { !$0.isWhitespace } == description.filter { !$0.isWhitespace })
+        precondition(probe.descriptionLines(NSAttributedString(string: ""), width: 120).isEmpty)
+        let settings = NavigationProbe.SettingsPageState("lane")
+        var offset = NavigationProbe.NumericAdjustment(["value": "0.0", "minimum": -0.3, "maximum": 0.3, "step": 0.1])!
+        for _ in 0..<5 { offset.move(1) }
+        precondition(offset.value == 0.3)
+        offset.move(-1)
+        precondition(offset.value == 0.2)
+        for _ in 0..<7 { offset.move(-1) }
+        precondition(offset.value == -0.3)
+        offset.move(1)
+        offset.move(-1)
+        precondition(offset.value == -0.3)
+        func update(_ number: Int, _ toggle: String, _ token: String) -> Bool {
+            settings.update(["view": token, "rows": [["value": number], ["value": toggle]]], session: "comma")
+        }
+        precondition(update(100, "Off", "a"))
+        precondition(!update(100, "Off", "b"))
+        precondition(settings.snapshot["view"] as? String == "b")
+        precondition(update(101, "Off", "c"))
+        precondition(update(101, "On", "d"))
+        precondition(probe.displayedSettingValue(["value": 25, "unit": "%"]) == "25%")
+        precondition(probe.displayedSettingValue(["value": 100, "displayScale": "lane-strength",
+                                                 "minimum": 50, "maximum": 200]) == "5")
         let pages = (0..<12).map { _ in Page() }
         for page in pages {
             probe.pushTemplate(page, animated: true, completion: nil)

@@ -1,8 +1,46 @@
 import Foundation
 
+struct PhoneTripRejection: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
 /// Adapter for the navigation API already installed on the newer StarPilot fork.
 /// It never changes configuration or GPS-source settings and never retries a write.
 enum NativeNavigationAPI {
+    @MainActor
+    static func sendPhoneTrip(destination: NavigationDestination, route: Data, revision: String, supportsOnroad: Bool,
+                              transport: any GalaxyRequestTransport, willSend: () -> Void = {}, stillCurrent: () -> Bool) async throws -> String {
+        let body: [String: Any] = ["revision": revision, "phoneRoute": try JSONSerialization.jsonObject(with: route),
+            "destination": ["name": destination.name, "latitude": destination.latitude, "longitude": destination.longitude]]
+        guard stillCurrent(), !Task.isCancelled else { throw CancellationError() }
+        willSend()
+        let reply = try await transport.request(path: "/api/navigation/phone-trip", method: "POST",
+            headers: ["content-type": "application/json"], body: JSONSerialization.data(withJSONObject: body))
+        guard stillCurrent() else { throw BridgeError.message("Connection changed. Check the active trip on comma.") }
+        guard reply.status == 200 else {
+            let detail = try? JSONSerialization.jsonObject(with: reply.bodyData) as? [String: Any]
+            let reason = detail?["error"] as? String ?? ""
+            if reply.status == 409 {
+                if detail?["code"] as? String == "trip_changed" || reason.hasPrefix("Navigation changed") {
+                    throw PhoneTripRejection(message: "The active trip changed. Review the route and send it again.")
+                }
+                if reason.hasPrefix("Park and reconnect"), !supportsOnroad {
+                    throw PhoneTripRejection(message: "This comma software accepts iPhone routes while parked. For on-road handoff, update the comma to a version that supports it.")
+                }
+                throw PhoneTripRejection(message: "The comma declined this trip. Refresh the route and try again.")
+            }
+            if reply.status == 400 {
+                throw PhoneTripRejection(message: "The comma could not use this route. Check its navigation setup and choose a fresh route from your current location.")
+            }
+            throw BridgeError.message("Comma returned HTTP \(reply.status) for the iPhone route.")
+        }
+        struct Receipt: Decodable { let revision: String; let activeRouteSource: String; let destination: NavigationDestination }
+        let receipt = try JSONDecoder().decode(Receipt.self, from: reply.bodyData)
+        guard receipt.activeRouteSource == "iphone", !receipt.revision.isEmpty, receipt.destination.matches(destination) else { throw NavigationContractError.invalidResponse }
+        return receipt.revision
+    }
+
     // Native status provides a 3-second upper bound, not a sample timestamp.
     // Allow a bounded Bluetooth delivery/poll interval for guidance only. GPS keeps
     // its independent <=2.5-second expiry and is never extended by this policy.
@@ -13,6 +51,9 @@ enum NativeNavigationAPI {
         return max(0, guidanceDisplayMaxAge - ageUpperBound - elapsed)
     }
     struct State: Decodable {
+        let activeRouteSource: String?
+        let phoneRouteTripVersion: Int?
+        let phoneRouteTripOnroad: Bool?
         let revision: String
         let enabled: Bool
         let hasKey: Bool
@@ -66,12 +107,32 @@ enum NativeNavigationAPI {
               value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
         return value
     }
+    // Destination commands can run before a GPS fix or a drawable route exists.
+    private struct CommandState: Decodable {
+        let revision: String
+        let enabled: Bool
+        let hasKey: Bool
+        let destination: NavigationDestination?
+
+        enum CodingKeys: String, CodingKey { case revision, enabled, hasKey, destination }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            revision = try fields.decode(String.self, forKey: .revision)
+            enabled = try fields.decode(Bool.self, forKey: .enabled)
+            hasKey = try fields.decode(Bool.self, forKey: .hasKey)
+            // Require the field; explicit null confirms a cleared destination.
+            destination = try fields.decode(NavigationDestination?.self, forKey: .destination)
+            guard !revision.isEmpty, revision.count <= 128 else { throw NavigationContractError.invalidResponse }
+        }
+    }
+
     @MainActor
     static func command(_ command: NavigationCommand, transport: any GalaxyRequestTransport,
-                        expectedRevision: String? = nil, routeVersion: String? = nil, stillCurrent: () -> Bool) async throws -> Data {
+                        expectedRevision: String? = nil, routeVersion: String? = nil, willSend: () -> Void = {}, stillCurrent: () -> Bool) async throws -> Data {
         let response = try await transport.request(path: try statusPath(version: routeVersion), method: "GET", headers: [:], body: Data())
         guard stillCurrent(), response.status == 200 else { throw BridgeError.message("Couldn’t verify comma’s navigation state.") }
-        let state = try decode(response.bodyData)
+        let state = try JSONDecoder().decode(CommandState.self, from: response.bodyData)
         if case .read = command {
             let destination = try state.destination.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? ""
             return try JSONSerialization.data(withJSONObject: ["destination": destination, "nativeRevision": state.revision])
@@ -88,12 +149,13 @@ enum NativeNavigationAPI {
         case .read: break
         }
         guard stillCurrent() else { throw BridgeError.message("Comma connection changed.") }
+        willSend()
         let result = try await transport.request(path: "/api/navigation/action", method: "POST", headers: ["content-type": "application/json"],
                                                  body: JSONSerialization.data(withJSONObject: payload))
         guard stillCurrent(), result.status == 200 else {
             throw BridgeError.message("Comma did not confirm navigation (HTTP \(result.status)). Check its screen before retrying.")
         }
-        let confirmed = try decode(result.bodyData)
+        let confirmed = try JSONDecoder().decode(CommandState.self, from: result.bodyData)
         switch command {
         case .start(let destination): guard confirmed.destination?.matches(destination) == true else { throw NavigationContractError.invalidResponse }
         case .end: guard confirmed.destination == nil else { throw NavigationContractError.invalidResponse }
@@ -108,7 +170,9 @@ enum NativeNavigationAPI {
         return "/api/navigation/status?routeKey=" + version.prefix(16)
     }
     static func snapshot(_ data: Data) throws -> CommaRouteSnapshot {
-        let state = try decode(data)
+        try snapshot(decode(data))
+    }
+    static func snapshot(_ state: State) throws -> CommaRouteSnapshot {
         let guiding = ["guiding", "arrived"].contains(state.status) && state.instruction != nil && state.destination != nil && ((state.route?.count ?? 0) >= 2 || state.routeUnchanged == true)
         let location = state.location
         let live = location?.lastKnown != true && (location?.validForMs ?? 0) > 0
@@ -121,7 +185,15 @@ enum NativeNavigationAPI {
             status: guiding ? "active" : state.destination == nil ? "inactive" : "waiting", ageSeconds: guiding ? 3 : nil,
             destination: state.destination, position: position, routeVersion: String(repeating: state.routeKey, count: 4), polyline6: nil,
             instruction: instruction, error: ["disabled": "Enable navigation in Galaxy on comma.", "needsKey": "Configure the map key in Galaxy on comma.",
+                "waitingForLocation": "Destination received. Waiting for GPS on comma.",
+                "routing": "Destination received. Comma is calculating the route.",
                 "routeUnavailable": "Comma couldn’t calculate a route.", "stale": "Waiting for fresh navigation from comma…"][state.status])
+        result.arrived = state.status == "arrived"
+        result.phoneTripOnroad = state.phoneRouteTripOnroad == true
+        result.routeUnavailable = state.status == "routeUnavailable"
+        result.phoneTripRevision = state.activeRouteSource == "iphone" ? state.revision : nil
+        result.revision = state.revision
+        result.phoneTripsSupported = state.phoneRouteTripVersion == 1
         result.routePoints = state.route.map { $0.map { RoutePoint(latitude: $0.latitude, longitude: $0.longitude) } }
         result.positionValidForSeconds = live ? (location?.validForMs ?? 0) / 1000 : 0
         try result.validate()

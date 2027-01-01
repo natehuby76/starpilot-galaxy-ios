@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor
-protocol GalaxyRequestTransport: AnyObject {
+protocol GalaxyRequestTransport: AnyObject, Sendable {
     var connected: Bool { get }
     var catalogSHA256: String? { get }
     var localRefreshDelay: TimeInterval? { get }
@@ -113,7 +113,7 @@ enum SecretGoodGalaxy {
         let path = String(target.prefix(512)).split(separator: "?", maxSplits: 1).first.map(String.init) ?? ""
         if ["/_bridge/health", "/data/runtime.json", "/api/navigation/status", "/api/navigation/action", "/api/companion/location", "/api/device/state"].contains(path) { return path }
         let category = path.split(separator: "/").dropFirst().first.map(String.init) ?? ""
-        let known = ["auth", "galaxy", "settings", "local-access", "system", "ui", "companion", "navigation", "device", "cameras", "recordings", "maps", "android-auto", "spotify", "phone-internet"]
+        let known = ["auth", "galaxy", "settings", "local-access", "system", "ui", "companion", "navigation", "device", "cameras", "recordings", "maps", "android-auto", "spotify", "phone-internet", "zerog"]
         return path.hasPrefix("/api/") && known.contains(category) ? "/api/" + category + "/…" : "[other path]"
     }
     static func validTarget(_ path: String) -> Bool {

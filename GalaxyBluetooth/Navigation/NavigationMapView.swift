@@ -2,23 +2,38 @@ import SwiftUI
 import MapKit
 import QuartzCore
 
+extension NavigationMapMotion {
+    static func alignedCoordinate(_ coordinate: CLLocationCoordinate2D, route: [RoutePoint]) -> CLLocationCoordinate2D {
+        let aligned = routeAligned(RoutePoint(latitude: coordinate.latitude, longitude: coordinate.longitude), route: route)
+        return CLLocationCoordinate2D(latitude: aligned.latitude, longitude: aligned.longitude)
+    }
+}
+
 @MainActor
 struct CommaFollowingMap: UIViewRepresentable {
     @ObservedObject var navigation: NavigationModel
+    @AppStorage("navigation.appleStyle") private var appleStyle = GalaxyAppleMap.streets
     var bottomInset: CGFloat
 
     func makeCoordinator() -> Coordinator { Coordinator(navigation: navigation) }
     func makeUIView(context: Context) -> FollowingMapView {
         let map = FollowingMapView()
         map.delegate = context.coordinator
+        context.coordinator.observeManualMovement(on: map)
         map.showsUserLocation = false
         map.showsCompass = false
-        map.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .realistic)
+        map.showsScale = false
+        map.preferredConfiguration = appleStyle.configuration
+        map.appearance = appleStyle
         map.onLayout = { [weak coordinator = context.coordinator] in coordinator?.layoutChanged() }
         context.coordinator.map = map
         return map
     }
     func updateUIView(_ map: FollowingMapView, context: Context) {
+        if map.appearance != appleStyle {
+            map.preferredConfiguration = appleStyle.configuration
+            map.appearance = appleStyle
+        }
         context.coordinator.update(bottomInset: bottomInset)
     }
     static func dismantleUIView(_ map: FollowingMapView, coordinator: Coordinator) {
@@ -28,6 +43,7 @@ struct CommaFollowingMap: UIViewRepresentable {
     }
 
     final class FollowingMapView: MKMapView {
+        var appearance: GalaxyAppleMap?
         var onLayout: (() -> Void)?
         private var previousSize = CGSize.zero
         override func layoutSubviews() {
@@ -40,7 +56,7 @@ struct CommaFollowingMap: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, MKMapViewDelegate {
+    final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         let navigation: NavigationModel
         weak var map: FollowingMapView?
         private let marker = MKPointAnnotation()
@@ -170,11 +186,18 @@ struct CommaFollowingMap: UIViewRepresentable {
                     distanceToTurn: navigation.distanceToTurn)
                 origin = displayed ?? point; target = point
                 originHeading = heading
-                targetHeading = NavigationMapMotion.heading(from: heading, to: navigation.commaHeading, fraction: 1)
                 let jump = displayed.map {
                     CLLocation(latitude: $0.latitude, longitude: $0.longitude)
                         .distance(from: CLLocation(latitude: point.latitude, longitude: point.longitude))
                 } ?? 0
+                let phoneSpeed = navigation.goodLocation.flatMap { fix -> Double? in
+                    guard (0...2).contains(-fix.timestamp.timeIntervalSinceNow), fix.speed >= 0,
+                          fix.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) <= 30 else { return nil }
+                    return fix.speed
+                }
+                let moving = NavigationMapMotion.reliableCourse(speed: phoneSpeed ?? filteredSpeed,
+                    displacement: jump, hasMeasuredSpeed: phoneSpeed != nil)
+                targetHeading = (displayed == nil || moving) && navigation.commaHeading >= 0 ? navigation.commaHeading : heading
                 duration = displayed == nil || jump > 500 || UIAccessibility.isReduceMotionEnabled ? 0 : min(2.5, max(0.35, elapsed))
                 acceptedDate = received; lastArrival = now; startedAt = now
                 if !markerAdded { marker.coordinate = coordinate; map.addAnnotation(marker); markerAdded = true }
@@ -219,7 +242,8 @@ struct CommaFollowingMap: UIViewRepresentable {
                 changingCamera = true
                 // Start from the position, never the previous camera centre. Overview and
                 // gesture offsets must not feed back into subsequent follow frames.
-                map.setCamera(MKMapCamera(lookingAtCenter: coordinate, fromDistance: distance, pitch: 40, heading: heading), animated: false)
+                let pitch = navigation.followPitch(cruising: 62, speed: filteredSpeed)
+                map.setCamera(MKMapCamera(lookingAtCenter: coordinate, fromDistance: distance, pitch: CGFloat(pitch), heading: heading), animated: false)
                 let anchor = CGPoint(x: map.bounds.midX, y: CGFloat(NavigationMapMotion.anchorY(
                     height: Double(map.bounds.height), bottomInset: Double(bottomInset))))
                 for _ in 0..<3 {
@@ -241,6 +265,22 @@ struct CommaFollowingMap: UIViewRepresentable {
                 view.transform = CGAffineTransform(rotationAngle: (heading - map.camera.heading) * .pi / 180)
             }
         }
+        func observeManualMovement(on map: MKMapView) {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(manuallyMoved(_:)))
+            let pinch = UIPinchGestureRecognizer(target: self, action: #selector(manuallyMoved(_:)))
+            for gesture in [pan as UIGestureRecognizer, pinch] {
+                gesture.cancelsTouchesInView = false
+                gesture.delegate = self
+                map.addGestureRecognizer(gesture)
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        @objc private func manuallyMoved(_ gesture: UIGestureRecognizer) {
+            if gesture.state == .began && navigation.followsUser { navigation.followsUser = false }
+        }
+
         func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
             guard !changingCamera, hasGesture(in: mapView) else { return }
             navigation.followsUser = false
@@ -265,7 +305,7 @@ struct CommaFollowingMap: UIViewRepresentable {
         }
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             let renderer = MKPolylineRenderer(overlay: overlay)
-            renderer.strokeColor = StarPilotTheme.uiAccent; renderer.lineWidth = 7
+            renderer.strokeColor = StarPilotTheme.routePurple; renderer.lineWidth = 7
             renderer.lineCap = .round; renderer.lineJoin = .round
             return renderer
         }

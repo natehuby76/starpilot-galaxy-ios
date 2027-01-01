@@ -15,7 +15,7 @@ final class LANDiscovery: NSObject, ObservableObject, @preconcurrency NetService
     @Published private(set) var status = "Find comma on the same Wi-Fi or hotspot, without Bluetooth."
     var onEvent: ((String) -> Void)?
     var onDevicesChanged: (() -> Void)?
-    private var attempt = 0
+    private(set) var attempt = 0
     private var startedAt: Date?
     private var elapsed: TimeInterval = 0
     private var found = 0, resolved = 0, resolutionFailures = 0, rejected = 0
@@ -60,7 +60,7 @@ final class LANDiscovery: NSObject, ObservableObject, @preconcurrency NetService
         browser.delegate = self
         browser.searchForServices(ofType: Self.serviceType, inDomain: "local.")
         deadline = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            try? await Task.sleep(nanoseconds: retryEmpty ? 6_000_000_000 : 12_000_000_000)
             guard !Task.isCancelled, let self else { return }
             if self.devices.isEmpty && retryEmpty && self.appActive {
                 self.onEvent?("Local Wi-Fi discovery found no addresses; retrying once; \(self.diagnosticSummary)")
@@ -125,7 +125,7 @@ final class LANDiscovery: NSObject, ObservableObject, @preconcurrency NetService
         onEvent?("Local Wi-Fi discovery service found; resolving address; count=\(services.count + 1)")
         services[key(service)] = service
         service.delegate = self
-        service.resolve(withTimeout: 5)
+        service.resolve(withTimeout: 3)
     }
     func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
         guard browser === self.browser else { return }
@@ -157,6 +157,7 @@ final class LANDiscovery: NSObject, ObservableObject, @preconcurrency NetService
     func netServiceDidResolveAddress(_ sender: NetService) {
         guard searching, services[key(sender)] === sender else { return }
         resolved += 1
+        if resolved == 1 { onEvent?("Local Wi-Fi discovery first service resolved after \(String(format: "%.2f", Date().timeIntervalSince(startedAt ?? Date())))s") }
         onEvent?("Local Wi-Fi service resolved; port=\(sender.port); address candidates=\(sender.addresses?.count ?? 0); TXT present=\(sender.txtRecordData() != nil)")
         guard sender.port == 8082 else { rejected += 1; onEvent?("Local Wi-Fi discovery rejected service: unexpected port \(sender.port)"); return }
         let txt = sender.txtRecordData().map(NetService.dictionary(fromTXTRecord:)) ?? [:]
@@ -168,7 +169,12 @@ final class LANDiscovery: NSObject, ObservableObject, @preconcurrency NetService
         let device = DiscoveredComma(id: key(sender), name: String(name.prefix(80)), address: address)
         devices.removeAll { $0.id == device.id }
         devices.append(device)
-        devices.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // Wi-Fi/LAN addresses first, comma's own hotspot (172.31.254.1) after them, then by name.
+        devices.sort { a, b in
+            let aHotspot = a.address == "172.31.254.1", bHotspot = b.address == "172.31.254.1"
+            if aHotspot != bHotspot { return bHotspot }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
         status = devices.count == 1 ? "Found one comma on Local Wi-Fi." : "Found \(devices.count) comma devices. Select yours below."
         onEvent?("Local Wi-Fi discovery found Galaxy at \(address):8082")
         onDevicesChanged?()

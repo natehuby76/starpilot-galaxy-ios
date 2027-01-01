@@ -1,4 +1,6 @@
 import SwiftUI
+import QuartzCore
+import CoreImage
 import Network
 import MapKit
 import CoreBluetooth
@@ -9,21 +11,35 @@ struct GalaxyBluetoothApp: App {
     @UIApplicationDelegateAdaptor(SentryAppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel.shared
     @AppStorage("galaxy.app.language") private var language = "en"
-    var body: some Scene { WindowGroup { GalaxyRootView(model: model).environment(\.locale, Locale(identifier: language)).onOpenURL { ShareInbox.shared.receive($0, model: model) }.modifier(ShareNotice()) } }
+    var body: some Scene { WindowGroup { GalaxyRootView(model: model).environment(\.locale, Locale(identifier: language)).onOpenURL { url in
+        if HomeLinkStore.handles(url) { Task { if await HomeLinkStore.shared.link(url.absoluteString) { model.tab = .car } else { model.tab = .connections; model.showHomeLink = true } } }
+        else { ShareInbox.shared.receive(url, model: model) }
+    }.modifier(ShareNotice()) } }
 }
 
 enum CompanionTab: String, CaseIterable, Identifiable {
-    case galaxy = "Galaxy", navigation = "Navigation", live = "Live View", diagnostics = "Diagnostics", logs = "Logs & support", connections = "Settings"
+    case car = "Car", galaxy = "Galaxy", navigation = "Navigation", live = "Live View", diagnostics = "Diagnostics", logs = "Logs & support", connections = "Settings"
     var id: String { rawValue }
+    /// Shown in place of the raw value, which saved startup pages depend on.
+    var title: String {
+        switch self {
+        case .car: "Home"
+        case .navigation: "Map"
+        case .connections: "More"
+        default: rawValue
+        }
+    }
     var isDeveloperPage: Bool { self == .live || self == .diagnostics }
+    static func main(navigation: Bool) -> [CompanionTab] { navigation ? [.car, .navigation, .galaxy, .connections] : [.car, .galaxy, .connections] }
     var icon: String {
         switch self {
+        case .car: "car.fill"
         case .galaxy: "sparkles"
         case .navigation: "location.fill"
         case .live: "play.rectangle"
         case .diagnostics: "chart.xyaxis.line"
         case .logs: "ladybug"
-        case .connections: "gearshape.fill"
+        case .connections: "iphone"
         }
     }
 }
@@ -82,23 +98,79 @@ final class AppModel: ObservableObject {
     @Published var selectingDiscoveredComma = false
     private var lastRoute = "Reconnecting…"
     @Published var showDiagnostics = false
+    @Published var showHomeLink = false
     @Published var showAudioPairing = false
+    enum PhoneSetupRequest { case music, notifications }
+    /// Music and notification setup only open when Set up is tapped. Tapped before the app's Bluetooth link is
+    /// ready, the request waits here and opens once, right after Bluetooth pairs or reconnects.
+    var phoneSetupRequest: PhoneSetupRequest?
+    @Published var showNotificationSetup = false
+    func requestAudioPairing() { requestPhoneSetup(.music) }
+    /// Notifications use the music pairing, so an iPhone without it pairs music first and carries on to notifications.
+    func requestNotificationSetup() { requestPhoneSetup(audioPairing.pairedWithThisComma ? .notifications : .music) }
+    private func requestPhoneSetup(_ setup: PhoneSetupRequest) {
+        if bluetooth.connected && transport.connected && !pairingInProgress { phoneSetupRequest = nil; beginPhoneSetup(setup) }
+        else { phoneSetupRequest = setup }
+    }
+    func beginPhoneSetup(_ setup: PhoneSetupRequest) {
+        autoOpenGalaxyPending = false // stay on Settings while setup runs
+        switch setup {
+        case .music: startAudioPairing()
+        case .notifications: showNotificationSetup = true
+        }
+    }
     private var offerAudioPairing = false
     private var audioWindowOpen = false
     private let claimer = ClaimTransport()
-    lazy var audioPairing = AudioPairing(transport: { [weak self] in self?.transport })
+    lazy var audioPairing = AudioPairing(transport: { [weak self] in self?.transport },
+                                         device: { UserDefaults.standard.string(forKey: "galaxy.bluetooth.device") })
+    lazy var notificationSharing: NotificationSharing = {
+        let value = NotificationSharing(transport: { [weak self] in self?.bluetooth },
+            supported: { [weak self] in self?.bluetooth.notificationBondSupported ?? false },
+            bond: { [weak self] in
+                guard let self else { throw NotificationBondError.disconnected }
+                try await self.bluetooth.readNotificationBond()
+            },
+            device: { UserDefaults.standard.string(forKey: "galaxy.bluetooth.device") },
+            musicDone: { [weak self] in !(self?.audioPairing.inProgress ?? false) },
+            closeMusicWindow: { [weak self] in await self?.audioPairing.closeWindow() },
+            relink: { [weak self] in await self?.refreshBluetoothLink() },
+            // iOS doesn't reliably update ancsAuthorized for this app, but its alert makes the app inactive until
+            // it's answered, so returning to the app after the bond counts as the answer.
+            authorized: { [weak self] since in
+                guard let self else { return false }
+                let reported = self.bluetooth.notificationsAuthorized, returned = self.lastReturnToApp > since
+                if reported || returned { self.connectionLog.record("Phone notifications Allow detected: iOS reported=\(reported); returned to app=\(returned)") }
+                return reported || returned
+            },
+            declined: { [weak self] since in (self?.bluetooth.notificationsDeclinedAt).map { $0 > since } ?? false })
+        value.onEvent = { [weak self] in self?.connectionLog.record($0) }
+        return value
+    }()
     lazy var phoneLocation: PhoneLocation = {
         let value = PhoneLocation(transport: { [weak self] in self?.transport })
         value.onEvent = { [weak self] in self?.connectionLog.record("GPS: " + $0) }
         value.onSharingChanged = { [weak self] _ in self?.updateMonitoring() }
         return value
     }()
-    @Published var tab: CompanionTab = .connections
+    static var savedComma: Bool {
+        let defaults = UserDefaults.standard
+        return ["galaxy.comma.identity", "galaxy.bluetooth.device", "galaxy.lan.address"].contains { defaults.string(forKey: $0)?.isEmpty == false }
+            || TunnelKeyStore.load() != nil
+    }
+    var hasSavedComma: Bool { lan.expectedDeviceID != nil || !address.isEmpty || !pairingKey.isEmpty || tunnel.credential != nil }
+    /// The first page. Someone who has not set up a comma starts in Settings.
+    @Published var tab: CompanionTab = savedComma || HomeLinkStore.shared.linked ? .car : .connections {
+        didSet {
+            autoOpenGalaxyPending = false
+            if tab == .galaxy { applyMatchedGalaxy() }
+            else { galaxyPage.pendingStartupPage = nil }
+        }
+    }
     @Published var developerMode = UserDefaults.standard.bool(forKey: "galaxy.app.developerMode") {
         didSet {
             UserDefaults.standard.set(developerMode, forKey: "galaxy.app.developerMode")
             if !developerMode {
-                navigationAlpha = false
                 if tab.isDeveloperPage { tab = opened ? .galaxy : .connections }
                 diagnostics.live = false
                 diagnostics.phoneVisible = false
@@ -106,14 +178,13 @@ final class AppModel: ObservableObject {
             }
         }
     }
-    @Published var navigationAlpha = UserDefaults.standard.bool(forKey: "galaxy.app.developerMode") && UserDefaults.standard.bool(forKey: "galaxy.app.navigationAlpha") {
+    @Published var navigationEnabled = UserDefaults.standard.object(forKey: "galaxy.app.navigationEnabled") as? Bool ?? true {
         didSet {
-            UserDefaults.standard.set(navigationAlpha, forKey: "galaxy.app.navigationAlpha")
-            navigationServices.setEnabled(navigationAlpha && developerMode)
-            if !navigationAlpha && tab == .navigation { tab = opened ? .galaxy : .connections }
+            UserDefaults.standard.set(navigationEnabled, forKey: "galaxy.app.navigationEnabled")
+            navigationServices.setEnabled(navigationEnabled)
+            if !navigationEnabled && tab == .navigation { tab = opened ? .galaxy : .connections }
         }
     }
-    var navigationEnabled: Bool { developerMode && navigationAlpha }
     var connectionSetupBusy: Bool { pairingInProgress || offerAudioPairing || showAudioPairing }
     private var galaxyRecoveryTask: Task<Void, Never>?
     private var lastAutomaticGalaxyRecovery: TimeInterval = -.infinity
@@ -144,10 +215,18 @@ final class AppModel: ObservableObject {
     private var navigationActive = false
     func setNavigationActive(_ active: Bool) { navigationActive = active; updateMonitoring() }
     private var phoneActive = false
+    private var lastReturnToApp = Date.distantPast
     private var carPlayActive = false
     private var monitorTask: Task<Void, Never>?
-    func setPhoneActive(_ active: Bool) { connectionLog.record("Lifecycle: phone active=\(active); tab=\(tab.rawValue); navigation=\(navigationActive)"); phoneActive = active; if !active { automaticLAN?.cancel(); firstConnection?.cancel(); firstConnection = nil }; diagnostics.phoneActive = active; discovery.setActive(active); updateMonitoring() }
-    func setCarPlayActive(_ active: Bool) { connectionLog.record("Lifecycle: CarPlay active=\(active)"); carPlayActive = active; diagnostics.carPlayActive = active; updateMonitoring() }
+    func setPhoneActive(_ active: Bool) { if active && !phoneActive { lastReturnToApp = Date() }; connectionLog.record("Lifecycle: phone active=\(active); tab=\(tab.rawValue); navigation=\(navigationActive)"); if !active { connectionLog.persist(reason: "left foreground") }; phoneActive = active; if !active { automaticLAN?.cancel(); firstConnection?.cancel(); firstConnection = nil }; diagnostics.phoneActive = active; discovery.setActive(active); updateMonitoring() }
+    func supportReport() -> String {
+        ConnectionEventLog.redact([connectionLog.report(model: self),
+                                   galaxyPage.report(server: server, connection: transport.label),
+                                   diagnostics.diagnosticLog(),
+                                   "Galaxy screen updates\n" + assets.status,
+                                   CrashCapture.shared.report()].joined(separator: "\n\n"))
+    }
+    func setCarPlayActive(_ active: Bool) { connectionLog.record("Lifecycle: CarPlay active=\(active)"); carPlayActive = active; CrashCapture.shared.setCarPlay(active); diagnostics.carPlayActive = active; updateMonitoring() }
     private func updateMonitoring() {
         // Sharing phone GPS keeps the app running in the background, so keep reconnecting too.
         if phoneActive || carPlayActive || phoneLocation.sharing || navigationActive {
@@ -189,6 +268,7 @@ final class AppModel: ObservableObject {
     }
     private var tunnelProbeTask: Task<Void, Never>?
     private var lastTunnelProbe = Date.distantPast
+    private var lastHealthyLANProbe = Date.distantPast
     private func resumeAutomaticTunnel() {
         guard mode == .automatic else { return }
         // A user returning to Automatic should not inherit the paused route's cooldown.
@@ -294,12 +374,23 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var showConnections = false
+    var bluetoothSetupRequired: Bool {
+        mode == .bluetooth && (Data(hex: pairingKey)?.count != 32 || !bluetooth.hasSavedDevice)
+    }
+
+    var connectionStatusLabel: String {
+        if transport.connected { return transport.label }
+        if pairingInProgress { return "Pairing with comma…" }
+        if bluetoothSetupRequired { return "Bluetooth pairing required" }
+        return transport.label
+    }
+
     @Published var pairingInProgress = false
     @Published var pairingFailure = ""
     @Published private(set) var pairingResetNeeded = false
     @Published var showBluetoothPermission = false
     @Published var opened = false
-    @Published var connectionMessage = "Choose a connection, or use Automatic to follow your connection priority."
+    @Published var connectionMessage = String(localized: "Choose a connection, or use Automatic to follow your connection priority.")
     @Published var wantsConnection = true
     @Published var loadingLegacyURL = false
     @Published var legacyMessage = ""
@@ -318,6 +409,7 @@ final class AppModel: ObservableObject {
     private var addressCheckSession = ""
     private var localAddressNetwork = ""
     private var initialDiscoveryStarted = false
+    private var firstSetupAttempt: (search: Int, address: String, time: TimeInterval)?
     var connectionControllerDiagnostics: String {
         "Connection controller: requested=\(wantsConnection); phone active=\(phoneActive); CarPlay active=\(carPlayActive); monitor running=\(monitorTask != nil); setup busy=\(connectionSetupBusy); selecting device=\(selectingDiscoveredComma)\n"
         + "Connection tasks: first setup=\(firstConnection != nil); automatic LAN=\(automaticLAN != nil); LAN probe=\(lanProbeTask != nil); Tunnel probe=\(tunnelProbeTask != nil); pairing=\(pairingTask != nil)\n"
@@ -340,12 +432,11 @@ final class AppModel: ObservableObject {
         return candidate
     }
     private var firstConnection: Task<Void, Never>?
-    private var openAfterFirstConnection = false
+    var autoOpenGalaxyPending = true
     private var automaticLAN: Task<Void, Never>?
     private var lanProbeTask: Task<Void, Never>?
     private var lastLANDiscovery = Date.distantPast
     private var triedLANAddresses = Set<String>()
-    /// One step for the app and music: comma's open pairing window gives this iPhone its key, then music is set up in the same window.
     private var pairingTask: Task<Void, Never>?
     var hasLANPairingSetup: Bool {
         lan.expectedDeviceID != nil && (try? LANTransport.endpoint(address)) != nil
@@ -362,7 +453,7 @@ final class AppModel: ObservableObject {
         offerAudioPairing = false
         showAudioPairing = false
         bluetooth.disconnect(reason: "Starting new phone pairing")
-        connectionMessage = "Preparing Bluetooth setup over Local Wi-Fi…"
+        connectionMessage = String(localized: "Preparing Bluetooth setup over Local Wi-Fi…")
         pairingTask = Task { @MainActor in
             defer { pairingInProgress = false; pairingTask = nil }
             do {
@@ -371,7 +462,7 @@ final class AppModel: ObservableObject {
                 let pairingLAN = discoveryTransport(for: address, context: "Bluetooth pairing via LAN")
                 pairingLAN.bind(to: lan.expectedDeviceID)
                 if !lan.connected, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    connectionMessage = "Checking comma over Local Wi-Fi before Bluetooth pairing…"
+                    connectionMessage = String(localized: "Checking comma over Local Wi-Fi before Bluetooth pairing…")
                     try pairingLAN.configure(address: address)
                     _ = await pairingLAN.probe()
                 }
@@ -390,12 +481,12 @@ final class AppModel: ObservableObject {
                 guard try await LANPairing.openWindow(over: windowLAN, progress: { self.connectionMessage = $0 }) else {
                     throw BridgeError.message("Local Wi-Fi disconnected before Bluetooth setup. Reconnect to comma over Local Wi-Fi and try again.")
                 }
-                connectionMessage = "Opened comma’s pairing window over Local Wi-Fi. Looking for comma…"
+                connectionMessage = String(localized: "Opened comma’s pairing window over Local Wi-Fi. Looking for comma…")
                 connectionLog.record("Phone pairing window opened over verified LAN")
                 try Task.checkCancellation()
                 importClaim(try await claimer.claim(name: UIDevice.current.name, expectedAdapterAddress: expectedAdapter))
             }
-            catch is CancellationError { connectionMessage = "Pairing cancelled." }
+            catch is CancellationError { connectionMessage = String(localized: "Pairing cancelled.") }
             catch {
                 pairingFailure = error.localizedDescription
                 connectionMessage = pairingFailure
@@ -403,12 +494,22 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    /// Forgetting or re-pairing Bluetooth starts music and notification setup over, so their checkmarks clear too.
+    func resetPhoneSetup() {
+        phoneSetupRequest = nil
+        UserDefaults.standard.removeObject(forKey: AudioPairing.hintKey)
+        UserDefaults.standard.removeObject(forKey: NotificationSharing.hintKey)
+        notificationSharing.cancel()
+        if !audioPairing.inProgress { audioPairing.dismiss() }
+        objectWillChange.send()
+    }
     func cancelPairing() { pairingTask?.cancel(); claimer.cancel() }
     private func importClaim(_ outcome: ClaimTransport.Outcome) {
         // The key is saved only after the encrypted handshake, like any imported key.
         opened = false
         wantsConnection = true
         bluetooth.forgetSavedDevice()
+        resetPhoneSetup()
         PairingKeyStore.stage(PairingCode(key: outcome.result.key, id: outcome.result.id))
         lan.clearEndpoint()
         lan.bind(to: nil)
@@ -420,9 +521,11 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(outcome.deviceID.uuidString, forKey: "galaxy.bluetooth.device")
         pairingKey = outcome.result.key
         if mode == .lan { mode = .automatic }
-        connectionMessage = "Paired. Connecting to comma…"
-        offerAudioPairing = true
-        audioWindowOpen = true
+        connectionMessage = String(localized: "Paired. Connecting to comma…")
+        // Music asked for before Bluetooth was set up reuses comma's pairing window; notifications open once connected.
+        offerAudioPairing = phoneSetupRequest == .music
+        audioWindowOpen = offerAudioPairing
+        if offerAudioPairing { phoneSetupRequest = nil; autoOpenGalaxyPending = false }
         lastReconnect = Date()
         bluetooth.reconnectSaved(pairingKey: pairingKey)
         if !bluetooth.connecting { bluetooth.scan() }
@@ -434,7 +537,10 @@ final class AppModel: ObservableObject {
         let transport = PreferredTransport(lan: lan, bluetooth: bluetooth, tunnel: tunnel, invalidateTunnel: { tunnel.invalidate($0) }, invalidateLAN: { lan.invalidate(reason: $0) })
         let assets = GalaxyAssetStore()
         self.bluetooth = bluetooth; self.lan = lan; self.tunnel = tunnel; self.transport = transport; self.assets = assets
+        transport.onBuild = { UIApplication.shared.isIdleTimerDisabled = $0 }
         SentryPush.shared.transport = transport
+        HomeLinkStore.shared.transport = transport
+        CarStore.shared.transport = transport
         lan.bind(to: UserDefaults.standard.string(forKey: "galaxy.comma.identity"))
         if let credential = TunnelKeyStore.load() { try? tunnel.configure(credential) }
         tunnel.expectedDeviceID = lan.expectedDeviceID
@@ -447,6 +553,8 @@ final class AppModel: ObservableObject {
         diagnostics.transport = transport; diagnostics.lan = lan
         galaxyPage.recover = { [weak self] automatic in self?.recoverGalaxy(automatic: automatic) }
         server.start()
+        CrashCapture.shared.start()
+        if let summary = CrashCapture.shared.previousRunSummary { connectionLog.record("Lifecycle: " + summary) }
         discovery.onEvent = { [weak self] reason in self?.connectionLog.record(reason) }
         discovery.onDevicesChanged = { [weak self] in self?.discoverAutomaticLAN() }
         lan.onDiagnostic = { [weak self] in self?.connectionLog.record($0) }
@@ -469,9 +577,9 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             self.connectionLog.record(reason)
             if self.pairingInProgress {
-                if reason == "Phone pairing started" { self.connectionMessage = "Starting Bluetooth…" }
-                else if reason == "Phone pairing found comma; connecting" { self.connectionMessage = "Connecting to comma…" }
-                else if reason == "Phone pairing connected; discovering service" { self.connectionMessage = "Checking Bluetooth service…" }
+                if reason == "Phone pairing started" { self.connectionMessage = String(localized: "Starting Bluetooth…") }
+                else if reason == "Phone pairing found comma; connecting" { self.connectionMessage = String(localized: "Connecting to comma…") }
+                else if reason == "Phone pairing connected; discovering service" { self.connectionMessage = String(localized: "Checking Bluetooth service…") }
             }
         }
         pathMonitor.pathUpdateHandler = { [weak self] path in
@@ -487,19 +595,7 @@ final class AppModel: ObservableObject {
                 guard fingerprint != self.lastNetworkPath else { return }
                 self.lastNetworkPath = fingerprint
                 self.connectionLog.record(reason)
-                self.automaticLAN?.cancel(); self.lanProbeTask?.cancel()
-                self.firstConnection?.cancel(); self.firstConnection = nil
-                self.initialDiscoveryStarted = false
-                self.pairingResetNeeded = false
-                self.discovery.networkChanged()
-                self.triedLANAddresses.removeAll()
-                self.lastLANDiscovery = .distantPast
-                self.lan.invalidate(reason: reason)
-                self.tunnelProbeTask?.cancel()
-                self.tunnel.invalidate("Network changed")
-                self.lastTunnelProbe = .distantPast
-                self.lastAddressCheck = .distantPast
-                self.discoverAutomaticLAN()
+                self.restartNetworkSearch(reason: reason, tunnelReason: "Network changed")
             }
         }
         Task { [weak self] in await self?.identifyBuildDistribution() }
@@ -529,9 +625,34 @@ final class AppModel: ObservableObject {
             lastTunnelProbe = .distantPast
             lastAddressCheck = .distantPast
             localAddressNetwork = ""
-            connectionMessage = "Checking your comma…"
+            connectionMessage = String(localized: "Checking your comma…")
         } catch { connectionMessage = error.localizedDescription }
     }
+    /// Drop and reopen the Bluetooth LE link so iOS and comma use the pairing made in iPhone Settings.
+    func refreshBluetoothLink() async {
+        guard !pairingKey.isEmpty, bluetooth.connected else { return }
+        // Set before dropping the link: the monitor's own reconnect can win the race, and it must use the option too.
+        bluetooth.requireNotificationsOnNextConnect = true
+        bluetooth.disconnect(reason: "Refreshing Bluetooth link for phone notifications")
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // iOS may be showing its Allow Notifications alert and re-pairing the link meanwhile, so an attempt can stall.
+        // Restart a stalled attempt every 8 seconds, as the Reconnect button would, for up to 45 seconds.
+        var attemptStarted = Date.distantPast
+        for _ in 0..<90 {
+            if bluetooth.connected { bluetooth.requireNotificationsOnNextConnect = false; connectionLog.record("Bluetooth link refreshed"); return }
+            if Date().timeIntervalSince(attemptStarted) >= 8 || (!bluetooth.connecting && !bluetooth.isScanning) {
+                if bluetooth.connecting || bluetooth.isScanning { bluetooth.disconnect(reason: "Restarting stalled Bluetooth reconnect") }
+                bluetooth.retrySavedPairing()
+                bluetooth.requireNotificationsOnNextConnect = true
+                bluetooth.reconnectSaved(pairingKey: pairingKey)
+                attemptStarted = Date()
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        bluetooth.requireNotificationsOnNextConnect = false
+        connectionLog.record("Bluetooth link refresh did not reconnect in time")
+    }
+
     func startAudioPairing() {
         guard transport.connected else { return }
         audioPairing.onEvent = { [weak self] event in self?.connectionLog.record(event) }
@@ -549,7 +670,7 @@ final class AppModel: ObservableObject {
         guard opened, let root = assets.readyRoot, root != assets.inUseRoot else { return }
         assets.inUseRoot = root
         server.useWebRoot(root)
-        recoverGalaxy(automatic: false)
+        galaxyPage.retry()
     }
 
     private var softwareReportSession = ""
@@ -595,32 +716,43 @@ final class AppModel: ObservableObject {
         matchingGalaxy = true
         lastGalaxyMatch = Date()
         defer { matchingGalaxy = false }
-        let session = connectionSession
-        await collectSoftwareDiagnostics()
-        guard connectionSession == session, transport.connected else { return }
-        let stillCurrent = { self.wantsConnection && self.transport.connected && self.connectionSession == session }
-        if transport.usesNetwork {
-            // Pages come straight from comma, never through the Bluetooth bridge or the read cache.
-            let lan = self.transport
+        // Pin both the manifest and asset files to one verified network session.
+        let mode = self.mode
+        let screenRoute = transport.galaxyScreenRoute
+        if let screenRoute {
+            let source: any GalaxyRequestTransport = screenRoute == .lan ? lan : tunnel
+            let generation = screenRoute == .lan ? lan.generation : tunnel.generation
+            let stillCurrent = {
+                self.wantsConnection && self.mode == mode && source.connected &&
+                generation == (screenRoute == .lan ? self.lan.generation : self.tunnel.generation)
+            }
+            connectionLog.recordState("galaxy-screen-source", "Galaxy screens: checking over " + screenRoute.title)
             await assets.check(fetch: { path, _ in
-                let response = path.hasPrefix("/api/") ? try await lan.request(path: path, method: "GET", headers: [:], body: Data()) : try await lan.page(path: path)
+                let response = path.hasPrefix("/api/") ? try await source.request(path: path, method: "GET", headers: [:], body: Data()) : try await source.page(path: path)
                 return (response.status, response.bodyData)
             }, stillCurrent: stillCurrent)
+            if stillCurrent(), tab != .galaxy || !galaxyPage.mounted { applyMatchedGalaxy() }
         } else {
-            let bluetooth = self.transport
+            let bluetooth = self.bluetooth
+            let session = bluetooth.sessionIdentifier
+            connectionLog.recordState("galaxy-screen-source", "Galaxy screens: checking version over Bluetooth")
             await assets.checkBluetoothManifest(fetch: { path, _ in
                 let response = try await bluetooth.request(path: path, method: "GET", headers: [:], body: Data())
                 return (response.status, response.bodyData)
-            }, stillCurrent: stillCurrent)
+            }, stillCurrent: { self.wantsConnection && self.mode == mode && bluetooth.connected && bluetooth.sessionIdentifier == session })
         }
+        connectionLog.recordState("galaxy-screen-status", "Galaxy screens: " + assets.status)
+        await collectSoftwareDiagnostics()
     }
     func openIfReady() {
         if transport.connected { pairingResetNeeded = false }
-        guard wantsConnection, !pairingInProgress, !offerAudioPairing, !showAudioPairing, transport.connected, !opened, !openingGalaxy else { return }
+        guard wantsConnection, !pairingInProgress, !offerAudioPairing, !showAudioPairing, transport.connected else { return }
+        if opened { openGalaxyIfRequested(); return }
+        guard !openingGalaxy else { return }
         openingGalaxy = true
         Task { @MainActor in
             defer { openingGalaxy = false }
-            if transport.usesNetwork ? Date().timeIntervalSince(lastGalaxyMatch) > 15 : assets.readyRoot != nil && !matchingGalaxy {
+            if transport.galaxyScreenRoute != nil ? Date().timeIntervalSince(lastGalaxyMatch) > 15 : assets.readyRoot != nil && !matchingGalaxy {
                 await checkGalaxyUpdates()
             }
             guard wantsConnection, !pairingInProgress, !offerAudioPairing, !showAudioPairing, transport.connected, !opened else { return }
@@ -630,33 +762,81 @@ final class AppModel: ObservableObject {
                 guard transport.usesNetwork else { return }
                 assets.inUseRoot = nil
                 opened = true
-                finishFirstConnection()
+                openGalaxyIfRequested()
                 return
             }
             assets.inUseRoot = root
             server.useWebRoot(root)
             opened = true
-            finishFirstConnection()
+            openGalaxyIfRequested()
         }
     }
-    private func finishFirstConnection() {
-        guard openAfterFirstConnection else { return }
-        openAfterFirstConnection = false
-        if tab == .connections { tab = .galaxy }
+    func openGalaxyIfRequested() {
+        guard phoneActive, autoOpenGalaxyPending, tab == .connections || tab == .car else { return }
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: AppPreference.openGalaxy) as? Bool != false else {
+            autoOpenGalaxyPending = false
+            return
+        }
+        let choice = defaults.string(forKey: AppPreference.startupPage) ?? CompanionTab.car.rawValue
+        if let screen = CompanionTab(rawValue: choice), screen != .galaxy {
+            if screen == .car, tab == .connections {
+                guard transport.connected, !pairingInProgress, !offerAudioPairing, !showAudioPairing else { return }
+            }
+            autoOpenGalaxyPending = false
+            guard (!screen.isDeveloperPage || developerMode), (screen != .navigation || navigationEnabled) else { return }
+            tab = screen
+            diagnostics.live = screen == .live
+            return
+        }
+        guard opened, transport.connected, !pairingInProgress, !offerAudioPairing, !showAudioPairing else { return }
+        autoOpenGalaxyPending = false
+        galaxyPage.pendingStartupPage = StartupPage.valid(choice) ? choice : "/"
+        tab = .galaxy
     }
     func disconnect() {
         legacyURL = nil
         automaticLAN?.cancel(); lanProbeTask?.cancel()
         discovery.stop()
-        firstConnection?.cancel(); firstConnection = nil; openAfterFirstConnection = false
+        firstConnection?.cancel(); firstConnection = nil; autoOpenGalaxyPending = false
         tunnelProbeTask?.cancel(); tunnel.invalidate("Disconnected")
         wantsConnection = false; opened = false
         bluetooth.disconnect(reason: "User selected Disconnect"); lan.invalidate(reason: "User selected Disconnect")
-        connectionMessage = "Disconnected."
+        connectionMessage = String(localized: "Disconnected.")
+    }
+    private func restartNetworkSearch(reason: String, tunnelReason: String) {
+        automaticLAN?.cancel(); lanProbeTask?.cancel()
+        firstConnection?.cancel(); firstConnection = nil
+        initialDiscoveryStarted = false
+        pairingResetNeeded = false
+        discovery.networkChanged()
+        triedLANAddresses.removeAll()
+        lastLANDiscovery = .distantPast
+        lan.invalidate(reason: reason)
+        tunnelProbeTask?.cancel()
+        tunnel.invalidate(tunnelReason)
+        lastTunnelProbe = .distantPast
+        lastAddressCheck = .distantPast
+        discoverAutomaticLAN()
+    }
+    func resetNetworkConnection() {
+        guard !pairingInProgress else { return }
+        connectionLog.record("User reset network connection")
+        identitySession = ""; addressCheckSession = ""; localAddressNetwork = ""
+        if mode != .bluetooth { wantsConnection = true }
+        restartNetworkSearch(reason: "Network connection reset by user", tunnelReason: "Network connection reset")
+        connectionMessage = String(localized: "Network connection reset. Looking for your comma again. Your saved pairing is kept.")
+    }
+    func forgetComma() {
+        resetPairingForReconnect()
+        connectionLog.record("User forgot this comma")
+        connectionMessage = String(localized: "This comma was forgotten. Looking for a comma on Wi-Fi. Pair again when it is found.")
     }
     func resetPairingForReconnect() {
+        resetPhoneSetup()
         cancelPairing()
         disconnect()
+        CarStore.shared.forget()
         bluetooth.forgetSavedDevice()
         PairingKeyStore.remove()
         pairingKey = ""
@@ -671,7 +851,7 @@ final class AppModel: ObservableObject {
         mode = .lan
         wantsConnection = true
         initialDiscoveryStarted = true
-        connectionMessage = "Looking for your comma. After Local Wi-Fi connects, choose Bluetooth to set up pairing again."
+        connectionMessage = String(localized: "Looking for your comma. After Local Wi-Fi connects, choose Bluetooth to set up pairing again.")
         discovery.start()
         connectionLog.record("User reset app pairing; searching Local Wi-Fi")
     }
@@ -679,6 +859,7 @@ final class AppModel: ObservableObject {
         guard !selectingDiscoveredComma, mode != .bluetooth else { return false }
         if userSelected { pairingResetNeeded = false }
         selectingDiscoveredComma = true
+        firstSetupAttempt = (discovery.attempt, device.address, ProcessInfo.processInfo.systemUptime)
         automaticLAN?.cancel()
         lanProbeTask?.cancel()
         discovery.stop()
@@ -700,12 +881,12 @@ final class AppModel: ObservableObject {
                     && lan.generation == originalGeneration && mode == originalMode {
                     pairingResetNeeded = true
                 }
-                connectionMessage = "Couldn’t connect to \(device.address): \(candidate.status)"
+                connectionMessage = String(localized: "Couldn’t connect to \(device.address): \(candidate.status)")
                 discoveryCheck("Selected comma \(device.address) rejected: \(candidate.status)")
                 return false
             }
             guard !Task.isCancelled, lan.generation == originalGeneration, mode == originalMode, phoneActive else {
-                connectionMessage = "Connection changed. Select the comma again."
+                connectionMessage = String(localized: "Connection changed. Select the comma again.")
                 discoveryCheck("Selected comma check interrupted after verification; connection or app state changed")
                 return false
             }
@@ -715,7 +896,7 @@ final class AppModel: ObservableObject {
             address = device.address
             connect()
             guard await lan.probe() else {
-                connectionMessage = "Couldn’t connect to \(device.address): \(lan.status)"
+                connectionMessage = String(localized: "Couldn’t connect to \(device.address): \(lan.status)")
                 discoveryCheck("Selected comma \(device.address) failed final verification: \(lan.status)")
                 return false
             }
@@ -723,7 +904,7 @@ final class AppModel: ObservableObject {
             discoveryCheck("Discovered comma selected; LAN verification passed")
             return true
         } catch {
-            connectionMessage = "Couldn’t connect to the discovered comma. Try again or enter its IP."
+            connectionMessage = String(localized: "Couldn’t connect to the discovered comma. Try again or enter its IP.")
             discoveryCheck("Selected comma address rejected before verification: \(LANTransport.failureCode(error))")
             return false
         }
@@ -805,17 +986,26 @@ final class AppModel: ObservableObject {
             }
             guard firstConnection == nil, discovery.devices.count == 1 else { return }
             let candidate = discovery.devices[0]
+            if let previous = firstSetupAttempt, previous.search == discovery.attempt,
+               previous.address == candidate.address {
+                // Give a temporarily unreachable peer time to recover and resolve
+                // a fresh address before automatically checking it again.
+                if ProcessInfo.processInfo.systemUptime - previous.time >= 60 { discovery.start() }
+                return
+            }
+            let search = discovery.attempt
             firstConnection = Task { @MainActor in
                 defer { self.firstConnection = nil }
                 // Allow other advertisements to arrive before choosing an unpaired device.
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard self.phoneActive, self.wantsConnection, self.mode != .bluetooth,
                       !self.connectionSetupBusy, self.lan.expectedDeviceID == nil,
                       self.pairingKey.isEmpty, self.discovery.devices.count == 1,
-                      self.discovery.devices[0].id == candidate.id else { return }
+                      !self.selectingDiscoveredComma, self.discovery.attempt == search,
+                      self.discovery.devices[0].id == candidate.id,
+                      self.discovery.devices[0].address == candidate.address else { return }
                 self.connectionLog.record("First setup: verifying the only discovered comma")
-                self.openAfterFirstConnection = true
-                if !(await self.selectDiscoveredComma(candidate, userSelected: false)) { self.openAfterFirstConnection = false }
+                _ = await self.selectDiscoveredComma(candidate, userSelected: false)
             }
             return
         }
@@ -876,7 +1066,8 @@ final class AppModel: ObservableObject {
     }
 
     private func probeLocalConnection() {
-        guard !selectingDiscoveredComma, lanProbeTask == nil else { return }
+        guard !selectingDiscoveredComma, lanProbeTask == nil,
+              !lan.connected || Date().timeIntervalSince(lastHealthyLANProbe) >= 10 else { return }
         lanProbeTask = Task { @MainActor in
             defer { self.lanProbeTask = nil }
             await self.learnAddress()
@@ -886,13 +1077,15 @@ final class AppModel: ObservableObject {
                 catch { self.connectionMessage = error.localizedDescription }
             }
             _ = await self.lan.probe()
-            if !Task.isCancelled, self.lan.connected { self.discovery.stop() }
+            if !Task.isCancelled, self.lan.connected { self.lastHealthyLANProbe = Date(); self.discovery.stop() }
         }
     }
 
     func monitor() async {
         while !Task.isCancelled {
             connectionLog.recordState("monitor", "Connection monitor: requested=\(wantsConnection); mode=\(mode.rawValue); pairing=\(pairingInProgress); selecting device=\(selectingDiscoveredComma); Bluetooth key saved=\(!pairingKey.isEmpty); Bluetooth connected=\(bluetooth.connected); connecting=\(bluetooth.connecting); scanning=\(bluetooth.isScanning); LAN connected=\(lan.connected); LAN probe active=\(lanProbeTask != nil); tunnel configured=\(tunnel.credential != nil); tunnel verified=\(tunnel.connected); tunnel probe active=\(tunnelProbeTask != nil); selected route=\(transport.label); phone active=\(phoneActive); CarPlay active=\(carPlayActive)")
+            HomeLinkStore.shared.tick(watching: phoneActive && tab == .car)
+            CarStore.shared.tick(watching: phoneActive && tab == .car)
             if wantsConnection && !pairingInProgress && !selectingDiscoveredComma {
                 if mode != .lan, !bluetooth.connected, !bluetooth.connecting, !bluetooth.isScanning,
                    Date().timeIntervalSince(lastReconnect) >= bluetooth.reconnectDelay {
@@ -908,6 +1101,7 @@ final class AppModel: ObservableObject {
                 if transport.label != lastRoute { logConnection("Connection availability changed") }
                 if transport.connected {
                     if offerAudioPairing { offerAudioPairing = false; startAudioPairing() }
+                    else if let setup = phoneSetupRequest, bluetooth.connected { phoneSetupRequest = nil; beginPhoneSetup(setup) }
                     if !showAudioPairing {
                         openIfReady()
                         Task { await SentryPush.shared.synchronize() }
@@ -915,13 +1109,13 @@ final class AppModel: ObservableObject {
                             Task { await self.checkGalaxyUpdates() }
                         }
                     }
-                    connectionMessage = "Connected over \(transport.label)." + (opened || assets.readyRoot != nil ? "" : " " + assets.status)
+                    connectionMessage = String(localized: "Connected over \(transport.label).") + (opened || assets.readyRoot != nil ? "" : " " + assets.status)
                 } else if mode == .bluetooth {
                     connectionMessage = bluetooth.status
                 } else {
                     connectionMessage = discovery.searching || lan.endpoint == nil
                         ? discovery.status
-                        : "Comma is not reachable on the local network yet. Use the same Wi-Fi or connect comma to this iPhone’s hotspot, then search again."
+                        : String(localized: "Comma is not reachable on the local network yet. Use the same Wi-Fi or connect comma to this iPhone’s hotspot, then search again.")
                 }
             }
             do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
@@ -930,720 +1124,21 @@ final class AppModel: ObservableObject {
 }
 
 
-struct GalaxyRootView: View {
-    private struct ReportCapture: Identifiable {
-        let id = UUID()
-        let logs: String
-    }
-    @State private var discordReport: ReportCapture?
-    @State private var reportWasSent = false
-    @ObservedObject var model: AppModel
-    @ObservedObject var bluetooth: BluetoothTransport
-    @ObservedObject var lan: LANTransport
-    @ObservedObject var assets: GalaxyAssetStore
-    @ObservedObject var server: LoopbackServer
-    @ObservedObject var discovery: LANDiscovery
-    @ObservedObject var galaxyPage: GalaxyPageDiagnostics
-    @ObservedObject private var navigation: NavigationModel
-    @State private var hasVisitedGalaxy = false
-    @State private var appTabsExpanded = true
-    @Environment(\.colorScheme) private var systemColorScheme
-    private var chromeBackground: LinearGradient {
-        if !DuoLayout.isEnabled {
-        let dark = (galaxyColorScheme ?? systemColorScheme) == .dark
-        if model.tab == .galaxy {
-            let edge = dark ? Color(red: 0.035, green: 0.035, blue: 0.078) : Color(red: 0.94, green: 0.91, blue: 0.99)
-            return LinearGradient(colors: [edge, edge], startPoint: .top, endPoint: .bottom)
-        }
-        return LinearGradient(colors: dark
-            ? [Color(red: 0.035, green: 0.035, blue: 0.078), Color(red: 0.13, green: 0.07, blue: 0.22)]
-            : [Color(red: 0.94, green: 0.91, blue: 0.99), Color(red: 0.87, green: 0.81, blue: 0.96)],
-            startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
-        let dark = (galaxyColorScheme ?? systemColorScheme) == .dark
-        if model.tab == .galaxy {
-            let edge = dark ? Color(red: 0.10, green: 0.09, blue: 0.15) : Color(red: 0.94, green: 0.91, blue: 0.99)
-            let lowerEdge = dark ? Color(red: 0.12, green: 0.14, blue: 0.20) : Color(red: 0.88, green: 0.94, blue: 0.98)
-            return LinearGradient(colors: [edge, lowerEdge], startPoint: .top, endPoint: .bottom)
-        }
-        return LinearGradient(colors: dark
-            ? [Color(red: 0.10, green: 0.09, blue: 0.15), Color(red: 0.17, green: 0.12, blue: 0.24)]
-            : [Color(red: 0.94, green: 0.91, blue: 0.99), Color(red: 0.87, green: 0.81, blue: 0.96)],
-            startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-    private var galaxyColorScheme: ColorScheme? {
-        guard model.tab == .galaxy, let dark = galaxyPage.darkAppearance else { return nil }
-        return dark ? .dark : .light
-    }
-    private var editorFocused: Bool { model.tab == .galaxy && galaxyPage.landscapeEditor }
-    @Environment(\.openURL) private var openURL
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    init(model: AppModel) {
-        self.model = model; navigation = model.navigationServices.navigation; bluetooth = model.bluetooth; lan = model.lan; assets = model.assets; server = model.server; discovery = model.discovery; galaxyPage = model.galaxyPage
-    }
-    var body: some View {
-        if #available(iOS 27.1, *), DuoLayout.isEnabled {
-            AdaptiveCompanionChrome(model: model, tab: model.tab, select: select) {
-                rootContent
-            }
-        } else {
-            rootContent
-        }
-    }
-    private var usesAdaptiveChrome: Bool {
-        if #available(iOS 27.1, *) { return DuoLayout.isEnabled }
-        return false
-    }
-    private var rootContent: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                if model.opened, let url = server.url {
-                    GalaxyWebView(url: url, requestKey: server.localSecret, diagnostics: model.galaxyPage,
-                                  isActive: model.tab == .galaxy && scenePhase == .active,
-                                  bluetooth: model.transport.label == "Bluetooth") {
-                        model.galaxyPage.report(server: server, connection: model.transport.label)
-                    }
-                        .modifier(CompanionWebSafeArea())
-                        .overlay(alignment: .top) {
-                            if !DuoLayout.isEnabled && !editorFocused {
-                                let dark = (galaxyColorScheme ?? systemColorScheme) == .dark
-                                let edge = dark ? Color(red: 0.035, green: 0.035, blue: 0.078) : Color(red: 0.94, green: 0.91, blue: 0.99)
-                                LinearGradient(colors: [edge, edge.opacity(0)], startPoint: .top, endPoint: .bottom)
-                                    .frame(height: 16).allowsHitTesting(false).accessibilityHidden(true)
-                            }
-                        }
-                        .opacity(model.tab == .galaxy ? 1 : 0)
-                        .allowsHitTesting(model.tab == .galaxy)
-                        .accessibilityHidden(model.tab != .galaxy)
-                } else if model.opened && model.tab == .galaxy {
-                    VStack(spacing: 16) {
-                        if server.error.isEmpty { ProgressView("Reconnecting Galaxy…") }
-                        else { Text(server.error).multilineTextAlignment(.center) }
-                        Button("Retry Galaxy") { model.recoverGalaxy(automatic: false) }.buttonStyle(.bordered)
-                    }.padding(24)
-                }
-                if model.navigationEnabled && model.tab == .navigation {
-                    NavigationHome(connection: model.navigationServices.connection, navigation: model.navigationServices.navigation, saved: model.navigationServices.saved, selectAppTab: select, submitReport: presentReport) { select(.connections) }
-                } else if model.tab == .logs {
-                    DeveloperLogsView(model: model, log: model.connectionLog, back: { select(.connections) }, submitReport: presentReport)
-                } else if model.developerMode && (model.tab == .live || model.tab == .diagnostics) {
-                    CompanionView(diagnostics: model.diagnostics)
-                } else if model.tab == .connections || !model.opened {
-                    ConnectionSettingsView(model: model, returningFromGalaxy: hasVisitedGalaxy, select: select, submitReport: presentReport)
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if !usesAdaptiveChrome && !editorFocused && model.tab != .navigation {
-                CompanionNavigationBar(tab: model.tab, developerMode: model.developerMode,
-                    navigation: model.navigationServices.navigation, expanded: $appTabsExpanded,
-                    compactIconOnly: true, statusModel: model, select: select)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, model.tab == .galaxy ? 8 : 0)
-            }
-        }
-        .background {
-            if DuoLayout.isEnabled && model.tab == .navigation { Color.clear }
-            else if model.navigationEnabled { chromeBackground.ignoresSafeArea() }
-            else { Color(uiColor: .systemBackground).ignoresSafeArea() }
-        }
-        .preferredColorScheme(galaxyColorScheme)
-        .ignoresSafeArea(.container, edges: editorFocused ? .all : [])
-        .statusBarHidden(editorFocused)
-        .onChange(of: model.showConnections) { _, show in
-            if show { select(.connections); model.showConnections = false }
-        }
-        .onChange(of: model.showDiagnostics) { _, show in
-            if show { if model.developerMode { select(.live) }; model.showDiagnostics = false }
-        }
-        .onChange(of: bluetooth.connected) { _, connected in if connected { model.openIfReady() } }
-        .sheet(item: $discordReport, onDismiss: {
-            // Let the native sheet finish closing before animating back to Settings.
-            if reportWasSent {
-                reportWasSent = false
-                select(.connections)
-            }
-        }) { capture in
-            DiscordReportSheet(logs: capture.logs, captureLogs: captureReportLogs) { reportWasSent = true }
-        }
-        .sheet(isPresented: $model.showAudioPairing, onDismiss: { model.audioPairing.dismiss() }) {
-            AudioPairingSheet(pairing: model.audioPairing) { model.showAudioPairing = false }
-        }
-        .alert("Bluetooth access needed", isPresented: $model.showBluetoothPermission) {
-            Button("Open Settings") {
-                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-            }
-            Button("Not now", role: .cancel) {}
-        } message: {
-            Text(model.pairingFailure)
-        }
-        .task(id: scenePhase) {
-#if targetEnvironment(simulator)
-            if ProcessInfo.processInfo.arguments.contains("--preview-route") {
-                model.developerMode = true; model.navigationAlpha = true
-                let nav = model.navigationServices.navigation
-                let points = [CLLocationCoordinate2D(latitude: 43.6412, longitude: -79.3894), CLLocationCoordinate2D(latitude: 43.6433, longitude: -79.3894), CLLocationCoordinate2D(latitude: 43.6433, longitude: -79.3850)]
-                nav.commaPolyline = MKPolyline(coordinates: points, count: points.count)
-                nav.commaPosition = points[0]
-                nav.usingComma = true; nav.commaFeedReady = true; nav.navigating = true
-                nav.instruction = "Turn right onto Bremner Boulevard"
-                nav.commaManeuverType = "turn"; nav.commaManeuverModifier = "right"
-                nav.distanceToTurn = 240; nav.remainingTime = 1920; nav.remainingDistance = 18200
-                let item = MKMapItem(placemark: MKPlacemark(coordinate: points[2])); item.name = "Preview destination"
-                nav.destination = NavigationPlace(item: item)
-                nav.refreshPreviewPosition()
-                model.tab = .navigation
-                return
-            }
-            if ProcessInfo.processInfo.arguments.contains("--preview-galaxy") {
-                model.opened = true; model.tab = .galaxy
-                return
-            }
-#endif
-            model.setPhoneActive(scenePhase == .active)
-            model.navigationServices.setEnabled(model.navigationEnabled)
-            model.navigationServices.setPhoneActive(scenePhase == .active)
-            if scenePhase == .active { ShareInbox.shared.activated(model: model); model.recoverGalaxy(reload: false); await model.checkGalaxyUpdates() }
-        }
-    }
-    private func presentReport() {
-        reportWasSent = false
-        discordReport = ReportCapture(logs: captureReportLogs())
-    }
-    private func captureReportLogs() -> String {
-        [model.connectionLog.report(model: model),
-                    model.galaxyPage.report(server: model.server, connection: model.transport.label),
-                    model.diagnostics.diagnosticLog(),
-                    "Galaxy screen updates\n" + model.assets.status].joined(separator: "\n\n")
-    }
-    private func select(_ requestedTab: CompanionTab) {
-        let tab = (requestedTab.isDeveloperPage && !model.developerMode) || (requestedTab == .navigation && !model.navigationEnabled) ? (model.opened ? CompanionTab.galaxy : .connections) : requestedTab
-        if tab == .connections { appTabsExpanded = true }
-        if tab != .connections { discovery.stop() }
-        model.connectionLog.record("UI tab selected: \(model.tab.rawValue) → \(tab.rawValue)")
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { model.tab = tab }
-        if tab == .galaxy { hasVisitedGalaxy = true; model.applyMatchedGalaxy() }
-        model.diagnostics.live = tab == .live
-    }
-    private let brandPurple = Color(red: 139.0 / 255, green: 92.0 / 255, blue: 246.0 / 255)
-
-
+enum AppPreference {
+    static let startupPage = "galaxy.app.startupPage"
+    static let openGalaxy = "galaxy.app.openAfterConnection"
+    static let rememberDestinations = "galaxy.app.rememberDestinations"
+    static let liveScreenAwake = "galaxy.app.liveScreenAwake"
 }
 
-struct CompanionNavigationBar: View {
-    let tab: CompanionTab
-    let developerMode: Bool
-    @ObservedObject var navigation: NavigationModel
-    @Binding var expanded: Bool
-    var compactIconOnly = false
-    var statusModel: AppModel? = nil
-    let select: (CompanionTab) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    private var idleKey: String { "\(tab.rawValue)-\(expanded)-\(navigation.navigating)-\(voiceOver)" }
-    var body: some View {
-        GeometryReader { geometry in
-            // Keep both content trees alive at their natural sizes. Only the glass
-            // envelope and transforms animate; labels never squeeze and reflow.
-            ZStack(alignment: .leading) {
-                HStack(spacing: 5) {
-                    ForEach(statusModel?.navigationEnabled == false ? [CompanionTab.galaxy, .connections] : [CompanionTab.galaxy, .navigation, .connections]) { item in
-                        Button { select(item) } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: item.icon).font(.system(size: 15, weight: .semibold))
-                                Text(LocalizedStringKey(item.rawValue)).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
-                            }.frame(maxWidth: .infinity).frame(height: 44)
-                                .foregroundStyle((tab == item || (tab == .logs && item == .connections)) ? Color.white : Color.primary.opacity(0.7))
-                                .background {
-                                    if tab == item || (tab == .logs && item == .connections) {
-                                        Capsule().fill(LinearGradient(colors: [Color(red: 0.61, green: 0.39, blue: 0.91), Color(red: 0.40, green: 0.22, blue: 0.69)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                    }
-                                }
-                        }.buttonStyle(.plain).accessibilityIdentifier("main-tab-" + item.rawValue)
-                            .accessibilityAddTraits((tab == item || (tab == .logs && item == .connections)) ? .isSelected : [])
-                    }
-
-                }.padding(3)
-                    .padding(.trailing, statusModel == nil ? 0 : 32)
-                    .frame(width: geometry.size.width)
-                    .scaleEffect(x: expanded ? 1 : 0.18, y: expanded ? 1 : 0.65, anchor: .leading)
-                    .opacity(expanded ? 1 : 0)
-                    .allowsHitTesting(expanded).accessibilityHidden(!expanded)
-                Button { setExpanded(true) } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: tab.icon).foregroundStyle(StarPilotTheme.accent)
-                        if !compactIconOnly { Text(tab.rawValue).font(.system(size: 13, weight: .semibold)) }
-                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                    }.frame(width: compactWidth, height: 46)
-                }.buttonStyle(.plain).accessibilityLabel("Show app tabs").accessibilityIdentifier("expand-app-tabs")
-                    .opacity(expanded ? 0 : 1)
-                    .scaleEffect(expanded ? 0.8 : 1, anchor: .leading)
-                    .allowsHitTesting(!expanded).accessibilityHidden(expanded)
-            }
-            .frame(width: expanded ? geometry.size.width : compactWidth, height: 46, alignment: .leading)
-            .clipped()
-            .modifier(FloatingGalaxyGlass())
-            .frame(width: geometry.size.width, alignment: .leading)
-            .overlay(alignment: .trailing) {
-                if let statusModel {
-                    CompactConnectionStatus(model: statusModel, compact: expanded) { select(.connections) }
-                        .padding(.trailing, expanded ? 5 : 0)
-                }
-            }
-            .frame(width: geometry.size.width, alignment: .leading)
-        }
-        .frame(height: 46)
-        .onChange(of: tab) { _, newTab in if newTab == .connections { setExpanded(true) } }
-        .task(id: idleKey) {
-            guard expanded, !voiceOver, tab == .galaxy || tab == .navigation else { return }
-            do { try await Task.sleep(for: .seconds(5)) } catch { return }
-            setExpanded(false)
+enum AppAppearance: String {
+    case system, light, dark
+    static let key = "galaxy.app.appearance"
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
         }
     }
-    private var compactWidth: CGFloat { compactIconOnly ? 56 : 168 }
-    private func setExpanded(_ value: Bool) {
-        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.82)) { expanded = value }
-    }
-}
-
-/// Displays the selected verified transport, not Wi-Fi availability or a saved address.
-struct CompactConnectionStatus: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject private var bluetooth: BluetoothTransport
-    @ObservedObject private var lan: LANTransport
-    @ObservedObject private var tunnel: TunnelTransport
-    let openSettings: () -> Void
-    var compact: Bool
-    var nativeToolbar: Bool
-
-    init(model: AppModel, compact: Bool = false, nativeToolbar: Bool = false, openSettings: @escaping () -> Void) {
-        self.model = model
-        self.compact = compact
-        self.nativeToolbar = nativeToolbar
-        bluetooth = model.bluetooth
-        lan = model.lan
-        tunnel = model.tunnel
-        self.openSettings = openSettings
-    }
-
-    private var label: String {
-        switch model.transport.selectedRoute {
-        case .bluetooth: return "Bluetooth"
-        case .lan: return lan.endpoint?.host ?? "Local Wi-Fi"
-        // Tunnel links may contain private access codes. Never display the link here.
-        case .tunnel: return "Tunnel"
-        case nil: return bluetooth.connecting || bluetooth.isScanning ? "Connecting…" : "Disconnected"
-        }
-    }
-    private var tint: Color {
-        model.transport.connected ? .green : bluetooth.connecting || bluetooth.isScanning ? .orange : .secondary
-    }
-    var body: some View {
-        if nativeToolbar {
-            Button(action: openSettings) {
-                Label("Connection: " + label, systemImage: "circle.fill")
-            }
-            .tint(tint)
-            .accessibilityLabel("Connection settings")
-            .accessibilityValue(model.transport.connected ? "Connected via " + label : label)
-            .accessibilityIdentifier("bluetooth-connection-status")
-        } else {
-            Button(action: openSettings) {
-                HStack(spacing: compact ? 0 : 7) {
-                    Circle().fill(tint).frame(width: 7, height: 7)
-                    Text(label).font(.system(size: 13, weight: .medium))
-                        .monospacedDigit().lineLimit(1).truncationMode(.middle)
-                        .frame(width: compact ? 0 : nil).opacity(compact ? 0 : 1)
-                        .clipped()
-                }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12).frame(height: 44)
-                .background {
-                    Capsule().fill(.regularMaterial).opacity(compact ? 0 : 1)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Connection settings")
-            .accessibilityValue(model.transport.connected ? "Connected via " + label : label)
-            .accessibilityIdentifier("bluetooth-connection-status")
-        }
-    }
-}
-
-struct FloatingGalaxyGlass: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.tint(Color.purple.opacity(0.12)), in: .rect(cornerRadius: 24))
-        } else {
-            content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
-                .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Color.purple.opacity(0.18), lineWidth: 0.5))
-        }
-    }
-}
-
-@MainActor
-final class ConnectionEventLog: ObservableObject {
-    private var storage = Array(repeating: "", count: 12000)
-    // Keep failure evidence even when successful polling rolls out the main timeline.
-    private var failureStorage = Array(repeating: "", count: 256)
-    private var nextFailure = 0
-    private var failureCount = 0
-    private var totalFailures = 0
-    var failureEvents: [String] {
-        let start = failureCount == failureStorage.count ? nextFailure : 0
-        return (0..<failureCount).map { failureStorage[(start + $0) % failureStorage.count] }
-    }
-    private static let failurePattern = try! NSRegularExpression(pattern:
-        #"(?i:failed|rejected|blocked|terminated|timeout|timed out|disconnected|replay blocked|exhausted|no addresses|0 result\(s\)|HTTP [45][0-9]{2})"#)
-    private var nextEvent = 0
-    private var retained = 0
-    private var sequence = 0
-    private var repeats = 0
-    private let uptime = ProcessInfo.processInfo.systemUptime
-    var events: [String] {
-        let start = retained == storage.count ? nextEvent : 0
-        return (0..<retained).map { storage[(start + $0) % storage.count] }
-    }
-    @Published var section = "Connections"
-    @Published var detail = ""
-    @Published var copied = false
-    private var lastEvent = ""
-    private let started = Date()
-    private var dropped = 0
-    private let formatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-    // Error descriptions can contain private tunnel URLs or key material.
-    private static let privateValues = try! NSRegularExpression(pattern:
-        #"https?://[^\s]+|\b[0-9a-fA-F]{64}\b|(?i:bearer)\s+[^\s]+"#)
-    private static func redact(_ text: String) -> String {
-        privateValues.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "[redacted]")
-    }
-    private var stateEvents: [String: String] = [:]
-    func recordState(_ key: String, _ event: String) {
-        guard stateEvents[key] != event else { return }
-        if stateEvents.count >= 32 && stateEvents[key] == nil { stateEvents.removeAll(keepingCapacity: true) }
-        stateEvents[key] = event
-        record(event)
-    }
-    // No published changes or disk/network work on the connection callback path.
-    func record(_ event: String) {
-        let bounded = Self.redact(String(event.prefix(1000)))
-        guard bounded != lastEvent else { repeats += 1; return }
-        if repeats > 0 { append("Previous event repeated \(repeats) additional times"); repeats = 0 }
-        lastEvent = bounded
-        append(bounded)
-    }
-    private func append(_ event: String) {
-        sequence += 1
-        let elapsed = String(format: "%.3f", ProcessInfo.processInfo.systemUptime - uptime)
-        storage[nextEvent] = "\(formatter.string(from: Date())) #\(sequence) +\(elapsed)s \(event)"
-        if Self.failurePattern.firstMatch(in: event, range: NSRange(event.startIndex..., in: event)) != nil {
-            failureStorage[nextFailure] = storage[nextEvent]
-            nextFailure = (nextFailure + 1) % failureStorage.count
-            failureCount = min(failureCount + 1, failureStorage.count)
-            totalFailures += 1
-        }
-        nextEvent = (nextEvent + 1) % storage.count
-        if retained == storage.count { dropped += 1 } else { retained += 1 }
-    }
-    func clear() {
-        storage = Array(repeating: "", count: 12000)
-        failureStorage = Array(repeating: "", count: 256)
-        nextFailure = 0; failureCount = 0; totalFailures = 0
-        nextEvent = 0; retained = 0; dropped = 0; repeats = 0
-        lastEvent = ""; stateEvents.removeAll(keepingCapacity: true); detail = ""; copied = false
-    }
-    func report(model: AppModel, eventLimit: Int? = nil) -> String {
-        let info = Bundle.main.infoDictionary ?? [:]
-        return """
-        StarPilot BT connection diagnostics
-        Connection diagnostics revision: 5 (discovered-device decisions and per-candidate verification)
-        \(ISO8601DateFormatter().string(from: Date()))
-        App: \(info["CFBundleShortVersionString"] ?? "?") (\(info["CFBundleVersion"] ?? "?"))
-        Build distribution: \(model.buildDistribution)
-        iOS: \(UIDevice.current.systemVersion)
-        OS build: \(ProcessInfo.processInfo.operatingSystemVersionString)
-        Phone class: \(UIDevice.current.model); low power mode=\(ProcessInfo.processInfo.isLowPowerModeEnabled); thermal state=\(ProcessInfo.processInfo.thermalState.rawValue)
-        Local timezone: \(TimeZone.current.identifier); UTC offset seconds=\(TimeZone.current.secondsFromGMT())
-        \(model.connectionControllerDiagnostics)
-        Network path: \(model.networkPathDiagnostics)
-        Mode: \(model.mode.title)
-        Selected route: \(model.transport.label)
-        Tunnel verified: \(model.tunnel.connected)
-        Tunnel status: \(model.tunnel.status)
-        Tunnel detail: \(model.tunnel.diagnosticSummary)
-        Connection order: \(model.connectionPriority.map(\.title).joined(separator: " → "))
-        \(model.commaSoftwareDiagnostics)
-        Saved comma identity: \(model.lan.expectedDeviceID ?? "none")
-        LAN verified: \(model.lan.connected)
-        LAN endpoint: \(model.lan.endpoint?.host ?? "none"):8082
-        LAN status: \(model.lan.status)
-        Phone private IPv4 interfaces: \(LANDiscovery.privateInterfaceDiagnostics())
-        Bluetooth verified: \(model.bluetooth.connected)
-        Bluetooth app key saved: \(!model.pairingKey.isEmpty)
-        Bluetooth detail: \(model.bluetooth.diagnosticSummary)
-        Log session started: \(formatter.string(from: started)); retained: \(retained); older events dropped: \(dropped); pending repeated events: \(repeats)
-        Current screen: \(model.tab.rawValue)
-        GPS sharing: \(model.phoneLocation.sharing); \(model.phoneLocation.diagnosticSummary)
-        \(model.navigationServices.navigation.diagnosticSummary)
-        Bluetooth permission: \(CBManager.authorization)
-        Discovery: searching=\(model.discovery.searching); results=\(model.discovery.devices.count)
-        Discovery status: \(model.discovery.status)
-        Discovery detail: \(model.discovery.diagnosticSummary)
-        Local Network permission: iOS does not expose a direct status; see discovery errors and LAN verification above.
-        LAN pairing setup saved: \(model.hasLANPairingSetup)
-        Pairing active: \(model.pairingInProgress); setup busy: \(model.connectionSetupBusy)
-        Last pairing failure: \(model.pairingFailure.isEmpty ? "none" : model.pairingFailure)
-        Current connection message: \(model.connectionMessage)
-        Navigation alpha: \(model.navigationEnabled)
-        Retained failure events (may also appear in the timeline; retained=\(failureCount); older failures dropped=\(max(0, totalFailures - failureCount))):
-        \(failureEvents.suffix(eventLimit ?? failureCount).joined(separator: "\n"))
-        Recent connection events:
-        \(events.suffix(eventLimit ?? retained).joined(separator: "\n"))
-        """
-    }
-}
-
-private struct DeveloperLogsView: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject var log: ConnectionEventLog
-    let back: () -> Void
-    let submitReport: () -> Void
-    @State private var sharedReport: GalaxyDownloadedFile?
-    @State private var reportDirectory: URL?
-    @State private var exportStatus = ""
-    @State private var exporting = false
-    @Environment(\.colorScheme) private var colorScheme
-    private var accent: Color { colorScheme == .dark ? Color(red: 0.68, green: 0.48, blue: 0.96) : Color(red: 0.45, green: 0.26, blue: 0.73) }
-    private var panel: Color { colorScheme == .dark ? Color(red: 0.09, green: 0.065, blue: 0.145) : Color(red: 0.88, green: 0.83, blue: 0.95) }
-    private var background: Color { colorScheme == .dark ? Color(red: 0.035, green: 0.035, blue: 0.078) : Color(red: 0.93, green: 0.90, blue: 0.98) }
-    private var muted: Color { colorScheme == .dark ? Color(red: 0.70, green: 0.65, blue: 0.77) : Color(red: 0.36, green: 0.29, blue: 0.46) }
-    private func allReports() -> String {
-        [log.report(model: model), model.galaxyPage.report(server: model.server, connection: model.transport.label), model.diagnostics.diagnosticLog(), "Galaxy screen updates\n" + model.assets.status].joined(separator: "\n\n")
-    }
-    private func selectedReport() -> String {
-        switch log.section {
-        case "Galaxy": return model.galaxyPage.report(server: model.server, connection: model.transport.label)
-        case "Live View": return model.diagnostics.diagnosticLog()
-        default: return log.report(model: model)
-        }
-    }
-    private func previewReport() -> String {
-        log.section == "Connections" ? log.report(model: model, eventLimit: 150) : selectedReport()
-    }
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Logs & support").font(.largeTitle.bold()).frame(maxWidth: .infinity)
-                    .overlay(alignment: .leading) {
-                        Button(action: back) { Image(systemName: "chevron.left").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                            .buttonStyle(.plain).accessibilityLabel("Back to Settings")
-                    }
-                VStack(alignment: .leading, spacing: 14) {
-                    Label("Need a hand?", systemImage: "bubble.left.and.exclamationmark.bubble.right.fill")
-                        .font(.headline).foregroundStyle(accent)
-                    Text("Report a problem through Discord to keep your logs and support replies together.")
-                        .font(.subheadline).foregroundStyle(muted)
-                    Button {
-                        submitReport()
-                    } label: {
-                        Label("Report a problem on Discord", systemImage: "bubble.left.and.exclamationmark.bubble.right")
-                            .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 13)
-                            .foregroundStyle(.white).background(accent, in: Capsule())
-                    }.buttonStyle(.plain)
-                }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(panel, in: RoundedRectangle(cornerRadius: 22))
-                DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 14) {
-                        DisclosureGroup("View diagnostic logs") {
-                            VStack(alignment: .leading, spacing: 14) {
-                                Picker("Report", selection: $log.section) {
-                                    ForEach(["Connections", "Galaxy", "Live View"], id: \.self) { Text($0).tag($0) }
-                                }.pickerStyle(.segmented)
-                                HStack {
-                                    Button(log.copied ? "Copied" : "Copy selected", systemImage: "doc.on.doc") {
-                                        UIPasteboard.general.string = selectedReport(); log.copied = true
-                                    }
-                                    Spacer()
-                                    Button("Refresh", systemImage: "arrow.clockwise") { log.detail = previewReport(); log.copied = false }
-                                }.font(.subheadline.weight(.semibold)).foregroundStyle(accent)
-                                Button("Copy all diagnostics", systemImage: "doc.on.doc") {
-                                    UIPasteboard.general.string = allReports(); log.copied = true
-                                }.font(.subheadline.weight(.semibold)).foregroundStyle(accent)
-                                Text("Preview shows the latest 150 connection events. Copy or share includes the full retained log.")
-                                .font(.caption).foregroundStyle(.secondary)
-                                Text(log.detail)
-                                .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(14).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
-                                Button("Clear connection history") { log.clear(); log.detail = previewReport() }
-                                .font(.caption).foregroundStyle(muted)
-                            }
-                        }.font(.subheadline).tint(muted)
-                        Divider()
-                        Button(exporting ? "Preparing report…" : "Export logs (.txt)") {
-                            guard !exporting else { return }
-                            exporting = true; exportStatus = ""
-                            let report = allReports()
-                            Task {
-                                do {
-                                    let url = try await Task.detached(priority: .utility) {
-                                        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-                                        do {
-                                            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                                            let name = "StarPilot-diagnostics-" + ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-") + ".txt"
-                                            let url = directory.appendingPathComponent(name)
-                                            try report.write(to: url, atomically: true, encoding: .utf8)
-                                            return url
-                                        } catch {
-                                            try? FileManager.default.removeItem(at: directory)
-                                            throw error
-                                        }
-                                    }.value
-                                    reportDirectory = url.deletingLastPathComponent()
-                                    sharedReport = GalaxyDownloadedFile(url: url)
-                                } catch { exportStatus = "Couldn’t prepare diagnostics. Try again or copy the report." }
-                                exporting = false
-                            }
-                        }.buttonStyle(.plain).font(.footnote).foregroundStyle(muted)
-                            .frame(minHeight: 44, alignment: .leading).disabled(exporting).accessibilityIdentifier("save-diagnostics-txt")
-                        if !exportStatus.isEmpty { Text(exportStatus).font(.caption).foregroundStyle(.secondary) }
-                        Text("For manual troubleshooting when needed.")
-                            .font(.caption).foregroundStyle(muted)
-                    }.padding(.top, 12)
-                } label: {
-                    Text("Troubleshooting").font(.subheadline).foregroundStyle(muted)
-                }.tint(muted)
-            }.padding(20)
-        }.background(background.ignoresSafeArea())
-            .sheet(item: $sharedReport, onDismiss: {
-                if let directory = reportDirectory { try? FileManager.default.removeItem(at: directory) }
-                reportDirectory = nil
-            }) { file in
-                GalaxyFileShareSheet(url: file.url) { sharedReport = nil }
-            }
-            .task {
-                while !Task.isCancelled {
-                    let report = previewReport()
-                    if report != log.detail { log.detail = report }
-                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                }
-            }
-            .onChange(of: log.section) { _, _ in log.detail = previewReport(); log.copied = false }
-    }
-}
-
-/// The system owns placement and safe-area reservation, including Duo's side rail.
-@available(iOS 27.1, *)
-private struct AdaptiveCompanionChrome<Content: View>: View {
-    @ObservedObject var model: AppModel
-    let tab: CompanionTab
-    let select: (CompanionTab) -> Void
-    @ViewBuilder var content: () -> Content
-    var body: some View {
-        NavigationStack {
-            AdaptiveCompanionLayout(model: model, tab: tab, select: select, content: content)
-        }
-    }
-}
-
-private struct CompanionWebSafeArea: ViewModifier {
-    @Environment(\.companionVerticalBar) private var verticalBar
-    func body(content: Content) -> some View {
-        content.ignoresSafeArea(.container, edges: verticalBar ? [.top, .bottom] : .bottom)
-    }
-}
-
-private struct CompanionVerticalBarKey: EnvironmentKey {
-    static let defaultValue = false
-}
-private extension EnvironmentValues {
-    var companionVerticalBar: Bool {
-        get { self[CompanionVerticalBarKey.self] }
-        set { self[CompanionVerticalBarKey.self] = newValue }
-    }
-}
-
-@available(iOS 27.1, *)
-private struct AdaptiveCompanionLayout<Content: View>: View {
-    @Environment(\.toolbarVerticalEdge) private var verticalEdge
-    @ObservedObject var model: AppModel
-    let tab: CompanionTab
-    let select: (CompanionTab) -> Void
-    @ViewBuilder var content: () -> Content
-    private var tabs: [CompanionTab] {
-        model.navigationEnabled ? [.galaxy, .navigation, .connections] : [.galaxy, .connections]
-    }
-    var body: some View {
-        content()
-            .environment(\.companionVerticalBar, verticalEdge != nil)
-            .toolbar {
-                // Each action is a real toolbar item; the system owns its size and spacing.
-                ToolbarItemGroup(placement: .topBarLeading) {
-                    ForEach(tabs) { item in
-                        Button { select(item) } label: {
-                            Label(item.rawValue, systemImage: item.icon)
-                        }
-                        .tint(tab == item ? Color.purple : Color.primary)
-                        .accessibilityIdentifier("main-tab-" + item.rawValue)
-                        .accessibilityAddTraits(tab == item ? .isSelected : [])
-                    }
-                }.axisBehavior(.verticalPreferred)
-                ToolbarItem(placement: .topBarTrailing) {
-                    AdaptiveConnectionStatus(model: model, openSettings: { select(.connections) })
-                }.axisBehavior(.verticalPreferred)
-            }
-            .toolbarVerticalBehavior(.automatic)
-    }
-}
-
-@available(iOS 27.1, *)
-private struct AdaptiveConnectionStatus: View {
-    @ObservedObject var model: AppModel
-    let openSettings: () -> Void
-    @State private var showingConnection = false
-    var body: some View {
-        CompactConnectionStatus(model: model, nativeToolbar: true) {
-            showingConnection = true
-        }
-        .popover(isPresented: $showingConnection) {
-            VStack(spacing: 12) {
-                Text("Connection").font(.headline)
-                CompactConnectionStatus(model: model) {
-                    showingConnection = false
-                    openSettings()
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                Button("Connection settings") {
-                    showingConnection = false
-                    openSettings()
-                }
-            }
-            .padding(20)
-            .fixedSize()
-            .presentationCompactAdaptation(.popover)
-        }
-    }
-}
-
-/// Fail closed: only the identified Duo hardware/simulator uses the experimental layout.
-enum DuoLayout {
-    static let isEnabled: Bool = {
-        #if targetEnvironment(simulator)
-        return ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
-        #else
-        var info = utsname()
-        uname(&info)
-        let identifier = withUnsafeBytes(of: &info.machine) { bytes in
-            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
-        }
-        return identifier == "iPhone19,4"
-        #endif
-    }()
 }
