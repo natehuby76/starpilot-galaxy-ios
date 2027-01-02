@@ -142,6 +142,71 @@ struct AppBottomBar: View {
     }
 }
 
+@available(iOS 27.1, *)
+struct DuoSystemBar<Content: View>: View {
+    @ObservedObject var page: GalaxyPageDiagnostics
+    let items: [AppBarItem]
+    let current: AppBarItem
+    let hidden: Bool
+    let select: (AppBarItem) -> Void
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        NavigationStack {
+            DuoSystemBarLayout(page: page, items: items, current: current, hidden: hidden, select: select, content: content)
+        }
+    }
+}
+
+@available(iOS 27.1, *)
+private struct DuoSystemBarLayout<Content: View>: View {
+    @ObservedObject var page: GalaxyPageDiagnostics
+    let items: [AppBarItem]
+    let current: AppBarItem
+    let hidden: Bool
+    let select: (AppBarItem) -> Void
+    @ViewBuilder var content: () -> Content
+    @Environment(\.toolbarVerticalEdge) private var verticalEdge
+
+    var body: some View {
+        content()
+            .environment(\.companionVerticalBar, verticalEdge != nil)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    ForEach(items) { item in
+                        DuoSystemBarButton(page: page, item: item, selected: item == current, select: select)
+                            .id(item.rawValue + (item == current ? "-selected" : ""))
+                    }
+                }.axisBehavior(.verticalPreferred)
+            }
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar(hidden ? .hidden : .visible, for: .navigationBar)
+    }
+}
+
+private struct DuoSystemBarButton: View {
+    @ObservedObject var page: GalaxyPageDiagnostics
+    let item: AppBarItem
+    let selected: Bool
+    let select: (AppBarItem) -> Void
+
+    var body: some View {
+        Group {
+            if item == .settings && selected && !page.sections.isEmpty {
+                Menu { GalaxySectionItems(page: page) } label: { label }.menuOrder(.fixed)
+            } else {
+                Button { select(item) } label: { label }
+            }
+        }
+        .tint(selected ? .purple : .primary)
+        .accessibilityLabel(Text(LocalizedStringKey(item.title)))
+        .accessibilityIdentifier("main-tab-" + item.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var label: some View { Label(LocalizedStringKey(item.title), systemImage: item.icon) }
+}
+
 struct GalaxySectionItems: View {
     @ObservedObject var page: GalaxyPageDiagnostics
 

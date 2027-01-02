@@ -44,7 +44,11 @@ struct GalaxyRootView: View {
     @State private var barHeight: CGFloat = 50
     private var sideStrip: (edge: HorizontalEdge, width: CGFloat)? { DuoLayout.sideStrip(screenInsets) }
     private var showsBar: Bool { !editorFocused && (sideStrip != nil || !keyboardVisible) }
-    private var showsBottomBar: Bool { sideStrip == nil && showsBar }
+    private var usesSystemBar: Bool {
+        if #available(iOS 27.1, *) { return DuoLayout.isEnabled }
+        return false
+    }
+    private var showsBottomBar: Bool { !usesSystemBar && sideStrip == nil && showsBar }
     private var barAlignment: Alignment {
         guard let sideStrip else { return .bottom }
         return sideStrip.edge == .trailing ? .trailing : .leading
@@ -81,12 +85,20 @@ struct GalaxyRootView: View {
             }
             .preferredColorScheme(appearance.scheme)
     }
-    private var chrome: some View {
+    @ViewBuilder private var chrome: some View {
+        if #available(iOS 27.1, *), usesSystemBar {
+            DuoSystemBar(page: galaxyPage, items: AppBarItem.visible(navigation: model.navigationEnabled), current: currentBarItem,
+                         hidden: !showsBar, select: selectBarItem) { rootContent }
+        } else {
+            customChrome
+        }
+    }
+    private var customChrome: some View {
         rootContent
             .environment(\.companionVerticalBar, sideStrip != nil)
             .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { screenInsets = $0 }
             .overlay {
-                if showsBar {
+                if showsBar && !usesSystemBar {
                     AppBottomBar(page: galaxyPage, items: AppBarItem.visible(navigation: model.navigationEnabled), current: currentBarItem,
                                  vertical: sideStrip != nil, bottomPadding: screenInsets.bottom > 30 ? -8 : 4, select: selectBarItem)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if sideStrip == nil { barHeight = $0 } }
